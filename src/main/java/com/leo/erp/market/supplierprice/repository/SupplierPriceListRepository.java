@@ -70,4 +70,29 @@ public interface SupplierPriceListRepository extends JpaRepository<SupplierPrice
                                                     @Param("material") String material,
                                                     @Param("spec") Integer spec,
                                                     @Param("length") String length);
+
+    /**
+     * 已有有效报价的供应商聚合投影（供供应商下拉「有价格的先显示 + 图标标识」使用）。
+     *
+     * <p>单价为 {@code 0} 属真实价格，因此只判 {@code item.price is not null}；
+     * 软删除的价格表不计入。</p>
+     */
+    interface QuotedSupplierCount {
+        Long getSupplierId();
+
+        Long getQuotedItemCount();
+    }
+
+    /** 按供应商统计未软删价格表中的非空单价条目数。 */
+    @Query("""
+            select list.supplierId as supplierId,
+                   count(item.id) as quotedItemCount
+              from SupplierPriceItem item
+              join item.list list
+             where list.deletedFlag = false
+               and item.price is not null
+             group by list.supplierId
+             order by list.supplierId asc
+            """)
+    List<QuotedSupplierCount> findQuotedSupplierCounts();
 }

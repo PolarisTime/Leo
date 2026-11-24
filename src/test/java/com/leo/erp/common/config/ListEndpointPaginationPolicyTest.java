@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class ListEndpointPaginationPolicyTest {
 
-    /** 21 个有界 List 端点 → 不翻页的理由。 */
+    /** 22 个有界 List 端点 → 不翻页的理由。 */
     private static final Map<String, String> BOUNDED_LIST_ENDPOINTS = boundedListEndpoints();
 
     @Test
@@ -66,6 +66,7 @@ class ListEndpointPaginationPolicyTest {
         endpoints.put("SupplierBrandSpecController#list", "按供应商返回品牌规格，数量受品牌字典约束");
         endpoints.put("SupplierBrandSpecController#replace", "PUT 替换后的回显，数量等于请求体条数");
         endpoints.put("SupplierPriceListController#lowestQuotes", "按品牌/供应商矩阵返回最低价，数量受矩阵列约束");
+        endpoints.put("SupplierPriceListController#quotedSuppliers", "已有报价的供应商 ID 聚合清单，数量受供应商主数据规模约束");
         endpoints.put("WarehouseController#options", "仓库下拉选项，数量受仓库主数据规模约束");
         return endpoints;
     }

@@ -9,6 +9,7 @@ import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.market.supplierprice.domain.entity.SupplierPriceItem;
 import com.leo.erp.market.supplierprice.domain.entity.SupplierPriceList;
 import com.leo.erp.market.supplierprice.repository.SupplierPriceListRepository;
+import com.leo.erp.market.supplierprice.web.dto.QuotedSupplierResponse;
 import com.leo.erp.market.supplierprice.web.dto.SupplierPriceGridResponse;
 import com.leo.erp.market.supplierprice.web.dto.SupplierPriceListRequests;
 import com.leo.erp.master.api.SupplierQuery;
@@ -89,6 +90,48 @@ public class SupplierPriceService {
                 .map(this::toColumn)
                 .toList();
         return new SupplierPriceGridResponse(brandName, columns, toRows(lists));
+    }
+
+    /**
+     * 查询当前已有有效报价（至少一条非空单价条目）的启用正常供应商列表。
+     *
+     * <p>与 {@link #lowestQuotes} 保持同一供应商状态口径：经由 {@link SupplierQuery#findActiveNormalByIds}
+     * 过滤已停用/已删除供应商；单价为 {@code 0} 属真实价格，按 {@code price IS NOT NULL} 计入。</p>
+     */
+    @Transactional(readOnly = true)
+    public List<QuotedSupplierResponse> quotedSuppliers() {
+        List<SupplierPriceListRepository.QuotedSupplierCount> counts =
+                repository.findQuotedSupplierCounts();
+        if (counts.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> supplierIds = new LinkedHashSet<>();
+        for (SupplierPriceListRepository.QuotedSupplierCount row : counts) {
+            if (row.getSupplierId() != null) {
+                supplierIds.add(row.getSupplierId());
+            }
+        }
+        if (supplierIds.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, SupplierQuery.SupplierSnapshot> activeNormalSuppliers =
+                supplierQuery.findActiveNormalByIds(supplierIds);
+        if (activeNormalSuppliers.isEmpty()) {
+            return List.of();
+        }
+        List<QuotedSupplierResponse> result = new ArrayList<>();
+        for (SupplierPriceListRepository.QuotedSupplierCount row : counts) {
+            Long supplierId = row.getSupplierId();
+            Long itemCount = row.getQuotedItemCount();
+            if (supplierId == null || !activeNormalSuppliers.containsKey(supplierId)) {
+                continue;
+            }
+            if (itemCount == null || itemCount <= 0L) {
+                continue;
+            }
+            result.add(new QuotedSupplierResponse(supplierId, itemCount));
+        }
+        return result;
     }
 
     /**

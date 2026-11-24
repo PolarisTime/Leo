@@ -8,6 +8,7 @@ import com.leo.erp.common.support.SnowflakeIdGenerator;
 import com.leo.erp.market.supplierprice.domain.entity.SupplierPriceItem;
 import com.leo.erp.market.supplierprice.domain.entity.SupplierPriceList;
 import com.leo.erp.market.supplierprice.repository.SupplierPriceListRepository;
+import com.leo.erp.market.supplierprice.web.dto.QuotedSupplierResponse;
 import com.leo.erp.market.supplierprice.web.dto.SupplierPriceGridResponse;
 import com.leo.erp.market.supplierprice.web.dto.SupplierPriceListRequests;
 import com.leo.erp.master.api.SupplierQuery;
@@ -285,5 +286,47 @@ class SupplierPriceServiceTest {
         when(repository.findByIdAndDeletedFlagFalse(9001L)).thenReturn(Optional.of(existing));
         service.removeColumn(9001L);
         verify(notifier).notifyChanged("supplier-price-list:9001", "list-deleted", "9001");
+    }
+
+    private static SupplierPriceListRepository.QuotedSupplierCount quotedCount(
+            Long supplierId, Long count) {
+        return new SupplierPriceListRepository.QuotedSupplierCount() {
+            @Override
+            public Long getSupplierId() {
+                return supplierId;
+            }
+
+            @Override
+            public Long getQuotedItemCount() {
+                return count;
+            }
+        };
+    }
+
+    @Test
+    /** 已有报价供应商查询只返回启用正常且条目数大于 0 的供应商，排除停用/已删与零条记录。 */
+    void quotedSuppliers_returnsActiveNormalSuppliersWithPositiveCountsOnly() {
+        when(repository.findQuotedSupplierCounts()).thenReturn(List.of(
+                quotedCount(11L, 12L),
+                quotedCount(12L, 5L),
+                quotedCount(13L, 0L),
+                quotedCount(null, 3L)));
+        // 11L 与 13L 正常启用，12L 已停用不在返回映射中
+        when(supplierQuery.findActiveNormalByIds(anyCollection())).thenReturn(Map.of(
+                11L, new SupplierQuery.SupplierSnapshot(11L, "SUP-011", "浙江铁都", "铁都"),
+                13L, new SupplierQuery.SupplierSnapshot(13L, "SUP-013", "浙江企坤", "企坤")));
+
+        List<QuotedSupplierResponse> result = service.quotedSuppliers();
+
+        assertThat(result).containsExactly(new QuotedSupplierResponse(11L, 12L));
+    }
+
+    @Test
+    /** 全库尚无报价条目时直接返回空集合，不额外回查供应商主数据。 */
+    void quotedSuppliers_returnsEmptyWithoutQueryingSuppliersWhenNoQuotedItems() {
+        when(repository.findQuotedSupplierCounts()).thenReturn(List.of());
+
+        assertThat(service.quotedSuppliers()).isEmpty();
+        verify(supplierQuery, never()).findActiveNormalByIds(anyCollection());
     }
 }

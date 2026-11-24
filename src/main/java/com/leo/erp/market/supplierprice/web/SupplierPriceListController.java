@@ -7,6 +7,7 @@ import com.leo.erp.common.api.NoContent;
 import com.leo.erp.common.api.ResponseSupport;
 import com.leo.erp.common.idempotent.IdempotencyRequired;
 import com.leo.erp.market.supplierprice.service.SupplierPriceService;
+import com.leo.erp.market.supplierprice.web.dto.QuotedSupplierResponse;
 import com.leo.erp.market.supplierprice.web.dto.SupplierPriceGridResponse;
 import com.leo.erp.market.supplierprice.web.dto.SupplierPriceListRequests;
 import com.leo.erp.security.permission.PermissionCodes;
@@ -56,6 +57,22 @@ public class SupplierPriceListController {
     @RequirePermission(PermissionCodes.SUPPLIER_PRICE_LISTS_READ)
     public SupplierPriceGridResponse grid(@RequestParam String brandName) {
         return service.grid(brandName);
+    }
+
+    /**
+     * 已有有效报价的供应商列表：供供应商报价表下拉框优先展示有价格的供应商并渲染图标。
+     *
+     * <p>单次聚合查询替代前端逐品牌拉全量网格（避免 N+1）；仅包含未软删价格表中存在
+     * 非空单价条目且处于启用正常态的供应商。</p>
+     */
+    @Operation(
+            summary = "查询已有报价的供应商列表",
+            description = "返回存在至少一条非空单价条目的启用正常供应商 ID（雪花 ID 字符串）及有效报价条目数，"
+                    + "不分页。需 SUPPLIER_PRICE_LISTS_READ 权限。")
+    @GetMapping("/quoted-suppliers")
+    @RequirePermission(PermissionCodes.SUPPLIER_PRICE_LISTS_READ)
+    public List<QuotedSupplierResponse> quotedSuppliers() {
+        return service.quotedSuppliers();
     }
 
     /**
