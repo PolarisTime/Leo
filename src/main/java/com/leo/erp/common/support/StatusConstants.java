@@ -189,6 +189,7 @@ public final class StatusConstants {
     );
     public static final Set<String> ALLOWED_PAYMENT_STATUS = Set.of(DRAFT, AUDITED);
     public static final Set<String> ALLOWED_RECEIPT_STATUS = Set.of(DRAFT, AUDITED);
+    public static final Set<String> ALLOWED_OPENING_BALANCE_STATUS = Set.of(DRAFT, CONFIRMED);
 
     /**
      * 受保护单据状态: 编辑与删除均被拒绝, 只能通过专用状态接口流转。
@@ -259,6 +260,10 @@ public final class StatusConstants {
     public static final Set<StatusTransition> STATEMENT_CONFIRM_TRANSITIONS = Set.of(
             StatusTransition.of(PENDING_CONFIRM, CONFIRMED),
             StatusTransition.of(CONFIRMED, PENDING_CONFIRM)
+    );
+    public static final Set<StatusTransition> OPENING_BALANCE_CONFIRM_TRANSITIONS = Set.of(
+            StatusTransition.of(DRAFT, CONFIRMED),
+            StatusTransition.of(CONFIRMED, DRAFT)
     );
     public static final Set<StatusTransition> FREIGHT_BILL_AUDIT_TRANSITIONS = Set.of(
             StatusTransition.of(DRAFT, AUDITED),

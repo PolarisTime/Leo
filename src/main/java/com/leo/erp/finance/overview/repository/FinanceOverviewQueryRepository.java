@@ -185,6 +185,44 @@ public class FinanceOverviewQueryRepository {
                   AND reversal.settlement_company_id = :settlementCompanyId
                   AND reversal.reversal_date <= :asOfDate
                 GROUP BY reversal.counterparty_id
+
+                UNION ALL
+
+                -- 已确认的项目期初欠款（系统启用前客户欠我方）计入客户应收确认额
+                SELECT
+                    'RECEIVABLE'::text,
+                    '客户'::text,
+                    opening.customer_id,
+                    MAX(opening.customer_code),
+                    MAX(opening.customer_name),
+                    SUM(opening.opening_amount),
+                    CAST(0 AS NUMERIC)
+                FROM fm_project_opening_balance opening
+                WHERE opening.deleted_flag = FALSE
+                  AND opening.status = 'CONFIRMED'
+                  AND opening.balance_type = 'RECEIVABLE'
+                  AND opening.settlement_company_id = :settlementCompanyId
+                  AND opening.cutoff_date <= :asOfDate
+                GROUP BY opening.customer_id
+
+                UNION ALL
+
+                -- 已确认的项目期初预收（系统启用前客户预付款/我方欠客户）计入客户已收侧，自然抵减应收或体现为预收余额
+                SELECT
+                    'RECEIVABLE'::text,
+                    '客户'::text,
+                    opening.customer_id,
+                    MAX(opening.customer_code),
+                    MAX(opening.customer_name),
+                    CAST(0 AS NUMERIC),
+                    SUM(opening.opening_amount)
+                FROM fm_project_opening_balance opening
+                WHERE opening.deleted_flag = FALSE
+                  AND opening.status = 'CONFIRMED'
+                  AND opening.balance_type = 'ADVANCE'
+                  AND opening.settlement_company_id = :settlementCompanyId
+                  AND opening.cutoff_date <= :asOfDate
+                GROUP BY opening.customer_id
             ), party_balances AS (
                 SELECT
                     direction,

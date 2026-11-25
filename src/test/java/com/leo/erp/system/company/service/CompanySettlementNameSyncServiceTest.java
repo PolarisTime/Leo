@@ -45,7 +45,7 @@ class CompanySettlementNameSyncServiceTest {
 
         service.syncSettlementCompanyName(1L, "公司A");
 
-        verify(jdbcTemplate, times(23)).update(anyString(), any(Object[].class));
+        verify(jdbcTemplate, times(24)).update(anyString(), any(Object[].class));
         verify(jdbcTemplate, times(1)).update(
                 eq("UPDATE sys_print_template SET settlement_company_name = ? WHERE settlement_company_id = ?"),
                 eq("公司A"),
@@ -53,6 +53,11 @@ class CompanySettlementNameSyncServiceTest {
         );
         verify(jdbcTemplate, times(1)).update(
                 eq("UPDATE md_project SET settlement_company_name = ? WHERE settlement_company_id = ?"),
+                eq("公司A"),
+                eq(1L)
+        );
+        verify(jdbcTemplate, times(1)).update(
+                eq("UPDATE fm_project_opening_balance SET settlement_company_name = ? WHERE settlement_company_id = ?"),
                 eq("公司A"),
                 eq(1L)
         );
@@ -64,6 +69,6 @@ class CompanySettlementNameSyncServiceTest {
 
         service.syncSettlementCompanyName(0L, "公司A");
 
-        verify(jdbcTemplate, times(23)).update(anyString(), any(Object[].class));
+        verify(jdbcTemplate, times(24)).update(anyString(), any(Object[].class));
     }
 }

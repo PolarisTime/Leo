@@ -59,9 +59,10 @@ class CustomerStatementPdfTemplateRenderTest {
                     .contains("合计")
                     .doesNotContain("合计件数：");
             assertThat(text)
-                    .as("累计行网格：累计应收/已收/欠款，空值显示 0.00")
+                    .as("累计行网格：累计应收/已收/欠款及项目期初/累计欠款，空值显示 0.00")
                     .contains("累计数量合计", "按合同应付金额", "累计已开票金额")
                     .contains("累计应收金额", "累计已收金额", "累计欠款金额")
+                    .contains("项目期初净欠款", "项目累计欠款")
                     .contains("0.00");
         }
     }

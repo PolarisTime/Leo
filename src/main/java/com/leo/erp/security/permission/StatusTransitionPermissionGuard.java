@@ -55,7 +55,8 @@ public final class StatusTransitionPermissionGuard {
 
     /** 目标状态为「已确认」时所需的动作权限。 */
     private static final Map<String, String> CONFIRM_PERMISSIONS = Map.of(
-            ModuleKeys.CUSTOMER_STATEMENT, PermissionCodes.CUSTOMER_STATEMENTS_CONFIRM
+            ModuleKeys.CUSTOMER_STATEMENT, PermissionCodes.CUSTOMER_STATEMENTS_CONFIRM,
+            ModuleKeys.PROJECT_OPENING_BALANCE, PermissionCodes.PROJECT_OPENING_BALANCES_CONFIRM
     );
 
     /** 目标状态为「完成销售」时所需的动作权限(仅有独立权限码的资源)。 */
@@ -64,13 +65,14 @@ public final class StatusTransitionPermissionGuard {
     );
 
     /**
-     * 「撤销确认」反向迁移（已确认 → 待确认）所需的动作权限。
+     * 「撤销确认」反向迁移（已确认 → 待确认 / 草稿）所需的动作权限。
      *
      * <p>同一状态迁移存在两条写路径时，反向路径必须要求与正向相同的动作权限，
-     * 否则只持 {@code :update} 的主体可以经 PATCH 把已确认对账单退回待确认。</p>
+     * 否则只持 {@code :update} 的主体可以经 PATCH 把已确认单据退回编辑态。</p>
      */
     private static final Map<String, String> REVERSE_CONFIRM_PERMISSIONS = Map.of(
-            ModuleKeys.CUSTOMER_STATEMENT, PermissionCodes.CUSTOMER_STATEMENTS_CONFIRM
+            ModuleKeys.CUSTOMER_STATEMENT, PermissionCodes.CUSTOMER_STATEMENTS_CONFIRM,
+            ModuleKeys.PROJECT_OPENING_BALANCE, PermissionCodes.PROJECT_OPENING_BALANCES_CONFIRM
     );
 
     /** 「撤销完成销售」反向迁移（完成销售 → 送货核验）所需的动作权限，口径同正向完成。 */
@@ -113,7 +115,8 @@ public final class StatusTransitionPermissionGuard {
             return CONFIRM_PERMISSIONS.get(moduleKey);
         }
         if (DocumentStatus.CONFIRMED.code().equals(fromStatus)
-                && DocumentStatus.PENDING_CONFIRM.code().equals(toStatus)) {
+                && (DocumentStatus.PENDING_CONFIRM.code().equals(toStatus)
+                || DocumentStatus.DRAFT.code().equals(toStatus))) {
             return REVERSE_CONFIRM_PERMISSIONS.get(moduleKey);
         }
         if (DocumentStatus.SALES_COMPLETED.code().equals(toStatus)) {

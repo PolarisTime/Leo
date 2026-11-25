@@ -95,6 +95,9 @@ class CustomerStatementServiceTest {
     @Mock
     private ProjectQuery projectQuery;
 
+    @Mock
+    private com.leo.erp.statement.api.ProjectOpeningBalancePort projectOpeningBalancePort;
+
     @InjectMocks
     private CustomerStatementService service;
 
@@ -472,5 +475,38 @@ class CustomerStatementServiceTest {
         InOrder inOrder = inOrder(sourceAllocationLockService, repository);
         inOrder.verify(sourceAllocationLockService).lockDocumentSources(any(), any(), any(), any());
         inOrder.verify(repository).save(entity);
+    }
+
+    @Test
+    void detail_shouldPopulateProjectOpeningMetricsWithoutChangingPeriodFields() {
+        CustomerStatement entity = new CustomerStatement();
+        entity.setId(5L);
+        entity.setProjectId(20L);
+        when(repository.findById(5L)).thenReturn(java.util.Optional.of(entity));
+        CustomerStatementResponse base = new CustomerStatementResponse(
+                5L, "CS001", "C001", "客户A", 20L, "项目A", 1L, "主体A",
+                LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31),
+                new BigDecimal("4000.00"), new BigDecimal("1000.00"), new BigDecimal("3000.00"),
+                StatusConstants.CONFIRMED, false, null, List.of(), 10L);
+        when(responseAssembler.toDetailResponse(entity)).thenReturn(base);
+        when(projectOpeningBalancePort.findConfirmedByProjectIds(java.util.Set.of(20L))).thenReturn(
+                java.util.Map.of(20L, new com.leo.erp.statement.api.ProjectOpeningBalancePort
+                        .ProjectOpeningBalanceSnapshot(
+                        new BigDecimal("10000.00"), new BigDecimal("2000.00"), new BigDecimal("8000.00"))));
+        CustomerStatementRepository.ProjectClosingAmountAggregate agg =
+                mock(CustomerStatementRepository.ProjectClosingAmountAggregate.class);
+        when(agg.getProjectId()).thenReturn(20L);
+        when(agg.getClosingAmountSum()).thenReturn(new BigDecimal("5000.00"));
+        when(repository.sumClosingAmountByProjectIds(java.util.Set.of(20L))).thenReturn(List.of(agg));
+
+        CustomerStatementResponse detail = service.detail(5L);
+
+        assertThat(detail.salesAmount()).isEqualByComparingTo("4000.00");
+        assertThat(detail.receiptAmount()).isEqualByComparingTo("1000.00");
+        assertThat(detail.closingAmount()).isEqualByComparingTo("3000.00");
+        assertThat(detail.projectOpeningRemainingAmount()).isEqualByComparingTo("10000.00");
+        assertThat(detail.projectOpeningAdvanceAmount()).isEqualByComparingTo("2000.00");
+        assertThat(detail.projectOpeningNetBalance()).isEqualByComparingTo("8000.00");
+        assertThat(detail.projectCumulativeDebtAmount()).isEqualByComparingTo("13000.00");
     }
 }

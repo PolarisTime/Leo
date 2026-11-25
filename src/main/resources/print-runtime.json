@@ -549,6 +549,20 @@
         "sql": "SELECT order_no, delivery_date, remark FROM so_sales_order WHERE deleted_flag = FALSE AND order_no IN (:values)",
         "lookupKeyColumn": "order_no",
         "targetFields": {"billTime": "delivery_date", "remark": "remark"}
+      },
+      {
+        "type": "dataLookup",
+        "sourceField": "projectId",
+        "targetField": "projectOpeningNetBalance",
+        "argumentType": "long",
+        "sql": "SELECT to_char(COALESCE(SUM(CASE WHEN balance_type = 'RECEIVABLE' THEN remaining_amount ELSE -opening_amount END), 0), 'FM99999999999990.00') FROM fm_project_opening_balance WHERE project_id = ? AND deleted_flag = FALSE AND status = 'CONFIRMED'"
+      },
+      {
+        "type": "dataLookup",
+        "sourceField": "projectId",
+        "targetField": "projectCumulativeDebtAmount",
+        "argumentType": "long",
+        "sql": "WITH p AS (SELECT ?::bigint AS pid) SELECT to_char(COALESCE((SELECT SUM(s.closing_amount) FROM st_customer_statement s, p WHERE s.project_id = p.pid AND s.deleted_flag = FALSE), 0) + COALESCE((SELECT SUM(CASE WHEN b.balance_type = 'RECEIVABLE' THEN b.remaining_amount ELSE -b.opening_amount END) FROM fm_project_opening_balance b, p WHERE b.project_id = p.pid AND b.deleted_flag = FALSE AND b.status = 'CONFIRMED'), 0), 'FM99999999999990.00')"
       }
     ],
     "freight-statement": [

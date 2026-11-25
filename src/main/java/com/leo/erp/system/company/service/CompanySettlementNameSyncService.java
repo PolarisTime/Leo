@@ -33,6 +33,7 @@ public class CompanySettlementNameSyncService {
             "fm_invoice_receipt",
             "fm_cash_reversal",
             "fm_ledger_adjustment",
+            "fm_project_opening_balance",
             "fm_supplier_refund_receipt",
             "sys_print_template"
     };

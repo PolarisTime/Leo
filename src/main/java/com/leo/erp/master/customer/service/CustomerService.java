@@ -371,7 +371,8 @@ public class CustomerService implements RedisCacheHealthCheck {
                         customerId,
                         "counterparty_type = ?",
                         "客户"
-                )
+                ),
+                ReferenceCheck.active("fm_project_opening_balance", "customer_id", customerId)
         );
     }
 

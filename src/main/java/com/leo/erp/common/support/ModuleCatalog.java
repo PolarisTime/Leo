@@ -66,6 +66,7 @@ public class ModuleCatalog {
         modules.put(ModuleKeys.RECEIPT, "收款单");
         modules.put(ModuleKeys.PAYMENT, "付款单");
         modules.put(ModuleKeys.LEDGER_ADJUSTMENT, "台账调整单");
+        modules.put(ModuleKeys.PROJECT_OPENING_BALANCE, "项目期初往来");
         modules.put(ModuleKeys.FINANCE_OVERVIEW, "财务概览");
         modules.put(ModuleKeys.CASH_LEDGER, "资金流水");
         modules.put(ModuleKeys.COMPANY_SETTING, "结算主体管理");

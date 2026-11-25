@@ -72,6 +72,7 @@ public final class PermissionCodes {
         public static final String RECEIPTS = "receipts";
         public static final String PAYMENTS = "payments";
         public static final String LEDGER_ADJUSTMENTS = "ledger-adjustments";
+        public static final String PROJECT_OPENING_BALANCES = "project-opening-balances";
         public static final String ATTACHMENTS = "attachments";
         public static final String ATTACHMENT_UPLOAD_SESSIONS = "attachment-upload-sessions";
         public static final String ATTACHMENT_MANIFEST_EXPORTS = "attachment-manifest-exports";
@@ -325,6 +326,18 @@ public final class PermissionCodes {
     // 台账调整（写端点已于 2026-10-31 下线，仅保留只读；写权限码不要再加回来）
     public static final String LEDGER_ADJUSTMENTS_READ = Resources.LEDGER_ADJUSTMENTS + ":" + Actions.READ;
 
+    // 项目期初往来
+    public static final String PROJECT_OPENING_BALANCES_READ =
+            Resources.PROJECT_OPENING_BALANCES + ":" + Actions.READ;
+    public static final String PROJECT_OPENING_BALANCES_CREATE =
+            Resources.PROJECT_OPENING_BALANCES + ":" + Actions.CREATE;
+    public static final String PROJECT_OPENING_BALANCES_UPDATE =
+            Resources.PROJECT_OPENING_BALANCES + ":" + Actions.UPDATE;
+    public static final String PROJECT_OPENING_BALANCES_DELETE =
+            Resources.PROJECT_OPENING_BALANCES + ":" + Actions.DELETE;
+    public static final String PROJECT_OPENING_BALANCES_CONFIRM =
+            Resources.PROJECT_OPENING_BALANCES + ":" + Actions.CONFIRM;
+
     // 附件
     public static final String ATTACHMENTS_READ = Resources.ATTACHMENTS + ":" + Actions.READ;
     public static final String ATTACHMENTS_CREATE = Resources.ATTACHMENTS + ":" + Actions.CREATE;
@@ -457,6 +470,9 @@ public final class PermissionCodes {
             FINANCE_READ, RECEIPTS_READ, RECEIPTS_CREATE, RECEIPTS_UPDATE, RECEIPTS_DELETE, RECEIPTS_AUDIT,
             PAYMENTS_READ, PAYMENTS_CREATE, PAYMENTS_UPDATE, PAYMENTS_DELETE, PAYMENTS_AUDIT,
             LEDGER_ADJUSTMENTS_READ,
+            PROJECT_OPENING_BALANCES_READ, PROJECT_OPENING_BALANCES_CREATE,
+            PROJECT_OPENING_BALANCES_UPDATE, PROJECT_OPENING_BALANCES_DELETE,
+            PROJECT_OPENING_BALANCES_CONFIRM,
             ATTACHMENTS_READ, ATTACHMENTS_CREATE, ATTACHMENTS_UPDATE, ATTACHMENT_UPLOAD_SESSIONS_CREATE, ATTACHMENT_UPLOAD_SESSIONS_COMPLETE,
             ATTACHMENT_MANIFEST_EXPORTS_EXPORT,
             CASH_LEDGER_READ, CASH_LEDGER_EXPORT,

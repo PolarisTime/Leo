@@ -103,4 +103,7 @@ public class Receipt extends AbstractAuditableEntity implements StatusAwareEntit
 
     @Transient
     private Set<Long> originalAllocationStatementIds = new LinkedHashSet<>();
+
+    @Transient
+    private Set<Long> originalAllocationOpeningBalanceIds = new LinkedHashSet<>();
 }

@@ -14,10 +14,12 @@ import com.leo.erp.common.service.CrudVisibilityPolicy;
 import com.leo.erp.common.support.SnowflakeIdGenerator;
 import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.common.support.StatusTransition;
+import com.leo.erp.common.support.TradeItemCalculator;
 import com.leo.erp.master.api.ProjectNameAbbrResolver;
 import com.leo.erp.master.api.ProjectQuery;
 import com.leo.erp.sales.api.SalesOrderLogisticsSourceQuery;
 import com.leo.erp.sales.api.SalesOrderSourceSnapshot;
+import com.leo.erp.statement.api.ProjectOpeningBalancePort;
 import com.leo.erp.statement.customer.domain.entity.CustomerStatement;
 import com.leo.erp.statement.customer.domain.entity.CustomerStatementItem;
 import com.leo.erp.statement.customer.repository.CustomerStatementRepository;
@@ -37,11 +39,15 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 @Service
 public class CustomerStatementService {
@@ -60,6 +66,7 @@ public class CustomerStatementService {
     private final SourceAllocationLockService sourceAllocationLockService;
     private final StatementSettlementMutationGuard settlementMutationGuard;
     private final ProjectQuery projectQuery;
+    private final ProjectOpeningBalancePort projectOpeningBalancePort;
 
     @Autowired
     public CustomerStatementService(CustomerStatementRepository repository,
@@ -71,7 +78,8 @@ public class CustomerStatementService {
                                     SalesOrderLogisticsSourceQuery salesOrderSourceQuery,
                                     SourceAllocationLockService sourceAllocationLockService,
                                     StatementSettlementMutationGuard settlementMutationGuard,
-                                    ProjectQuery projectQuery) {
+                                    ProjectQuery projectQuery,
+                                    ProjectOpeningBalancePort projectOpeningBalancePort) {
         this.idGenerator = idGenerator;
         this.repository = repository;
         this.summaryQueryRepository = summaryQueryRepository;
@@ -82,6 +90,7 @@ public class CustomerStatementService {
         this.sourceAllocationLockService = sourceAllocationLockService;
         this.settlementMutationGuard = settlementMutationGuard;
         this.projectQuery = projectQuery;
+        this.projectOpeningBalancePort = projectOpeningBalancePort;
     }
 
     @Transactional(readOnly = true)
@@ -91,13 +100,14 @@ public class CustomerStatementService {
 
     @Transactional(readOnly = true)
     public Page<CustomerStatementResponse> page(PageQuery query, PageFilter filter, String billDirection) {
-        // 「项目简称」批量填充：整页只查一次项目，禁止逐行查询（N+1）。
-        return ProjectNameAbbrResolver.fill(
+        // 「项目简称」与「项目期初/累计欠款」均按整页批量填充，禁止逐行查询（N+1）。
+        Page<CustomerStatementResponse> mapped = ProjectNameAbbrResolver.fill(
                 pageEntities(query, pageSpecification(filter, normalizeBillDirection(billDirection)))
                         .map(this::toResponse),
                 projectQuery,
                 CustomerStatementResponse::projectId,
                 CustomerStatementResponse::withProjectNameAbbr);
+        return fillProjectOpeningMetrics(mapped);
     }
 
     @Transactional(readOnly = true)
@@ -246,11 +256,89 @@ public class CustomerStatementService {
     }
 
     protected CustomerStatementResponse toDetailResponse(CustomerStatement entity) {
-        return ProjectNameAbbrResolver.fillOne(
+        CustomerStatementResponse withAbbr = ProjectNameAbbrResolver.fillOne(
                 responseAssembler.toDetailResponse(entity),
                 projectQuery,
                 CustomerStatementResponse::projectId,
                 CustomerStatementResponse::withProjectNameAbbr);
+        return fillOneProjectOpeningMetrics(withAbbr);
+    }
+
+    private Page<CustomerStatementResponse> fillProjectOpeningMetrics(Page<CustomerStatementResponse> page) {
+        if (page == null || page.isEmpty()) {
+            return page;
+        }
+        Set<Long> projectIds = page.getContent().stream()
+                .map(CustomerStatementResponse::projectId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (projectIds.isEmpty()) {
+            return page;
+        }
+        Map<Long, ProjectOpeningBalancePort.ProjectOpeningBalanceSnapshot> openingMap =
+                resolveOpeningSnapshots(projectIds);
+        Map<Long, BigDecimal> closingSumMap = resolveProjectClosingSums(projectIds);
+        return page.map(item -> applyProjectOpeningMetrics(item, openingMap, closingSumMap));
+    }
+
+    private CustomerStatementResponse fillOneProjectOpeningMetrics(CustomerStatementResponse response) {
+        if (response == null || response.projectId() == null) {
+            return response;
+        }
+        Set<Long> ids = Set.of(response.projectId());
+        return applyProjectOpeningMetrics(response, resolveOpeningSnapshots(ids), resolveProjectClosingSums(ids));
+    }
+
+    private Map<Long, ProjectOpeningBalancePort.ProjectOpeningBalanceSnapshot> resolveOpeningSnapshots(
+            Set<Long> projectIds) {
+        if (projectOpeningBalancePort == null || projectIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, ProjectOpeningBalancePort.ProjectOpeningBalanceSnapshot> snapshots =
+                projectOpeningBalancePort.findConfirmedByProjectIds(projectIds);
+        return snapshots == null ? Map.of() : snapshots;
+    }
+
+    private Map<Long, BigDecimal> resolveProjectClosingSums(Set<Long> projectIds) {
+        if (projectIds.isEmpty()) {
+            return Map.of();
+        }
+        List<CustomerStatementRepository.ProjectClosingAmountAggregate> rows =
+                repository.sumClosingAmountByProjectIds(projectIds);
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, BigDecimal> result = new LinkedHashMap<>();
+        for (CustomerStatementRepository.ProjectClosingAmountAggregate row : rows) {
+            if (row != null && row.getProjectId() != null) {
+                result.put(row.getProjectId(), TradeItemCalculator.scaleAmount(row.getClosingAmountSum()));
+            }
+        }
+        return result;
+    }
+
+    private CustomerStatementResponse applyProjectOpeningMetrics(
+            CustomerStatementResponse response,
+            Map<Long, ProjectOpeningBalancePort.ProjectOpeningBalanceSnapshot> openingMap,
+            Map<Long, BigDecimal> closingSumMap) {
+        Long projectId = response.projectId();
+        if (projectId == null || projectId <= 0) {
+            return response;
+        }
+        if (!openingMap.containsKey(projectId) && !closingSumMap.containsKey(projectId)) {
+            return response;
+        }
+        ProjectOpeningBalancePort.ProjectOpeningBalanceSnapshot opening = openingMap.getOrDefault(
+                projectId, ProjectOpeningBalancePort.ProjectOpeningBalanceSnapshot.ZERO);
+        BigDecimal openingRemaining = TradeItemCalculator.scaleAmount(opening.openingRemainingAmount());
+        BigDecimal openingAdvance = TradeItemCalculator.scaleAmount(opening.openingAdvanceAmount());
+        BigDecimal openingNetBalance = TradeItemCalculator.scaleAmount(opening.openingNetBalance());
+        BigDecimal statementClosingSum = closingSumMap.containsKey(projectId)
+                ? closingSumMap.get(projectId)
+                : TradeItemCalculator.scaleAmount(response.closingAmount());
+        BigDecimal cumulativeDebt = TradeItemCalculator.scaleAmount(statementClosingSum.add(openingNetBalance));
+        return CustomerStatementResponse.withProjectOpeningMetrics(
+                response, openingRemaining, openingAdvance, openingNetBalance, cumulativeDebt);
     }
 
     protected CustomerStatementResponse toSavedResponse(CustomerStatement entity) {

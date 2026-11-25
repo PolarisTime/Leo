@@ -10,7 +10,11 @@ import org.mapstruct.Mapping;
 public interface CustomerStatementMapper {
 
     @Mapping(target = "items", ignore = true)
-    // projectNameAbbr 由查询侧 ProjectNameAbbrResolver 批量回填, 映射层不参与。
+    // projectNameAbbr 与项目期初/累计欠款由查询侧批量回填, 映射层不参与。
     @Mapping(target = "projectNameAbbr", ignore = true)
+    @Mapping(target = "projectOpeningRemainingAmount", ignore = true)
+    @Mapping(target = "projectOpeningAdvanceAmount", ignore = true)
+    @Mapping(target = "projectOpeningNetBalance", ignore = true)
+    @Mapping(target = "projectCumulativeDebtAmount", ignore = true)
     CustomerStatementResponse toResponse(CustomerStatement statement);
 }

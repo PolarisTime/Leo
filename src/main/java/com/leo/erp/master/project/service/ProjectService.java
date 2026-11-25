@@ -611,7 +611,8 @@ public class ProjectService implements ProjectQuoteFallbackCommand {
                         "st_freight_statement",
                         "statement_id"
                 ),
-                ReferenceCheck.active("fm_ledger_adjustment", "project_id", projectId)
+                ReferenceCheck.active("fm_ledger_adjustment", "project_id", projectId),
+                ReferenceCheck.active("fm_project_opening_balance", "project_id", projectId)
         );
     }
 }

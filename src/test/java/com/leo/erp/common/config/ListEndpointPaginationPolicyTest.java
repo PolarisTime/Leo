@@ -59,6 +59,8 @@ class ListEndpointPaginationPolicyTest {
         endpoints.put("ProjectController#options", "项目下拉选项，按客户过滤，数量受项目规模约束");
         endpoints.put("ProjectController#priceRules", "单个项目的价格规则，数量受项目配置约束");
         endpoints.put("ProjectController#replacePriceRules", "PUT 替换后的回显，数量等于请求体条数");
+        endpoints.put("ProjectOpeningBalanceController#allocatable",
+                "按项目/客户/结算主体筛选可核销的已确认期初欠款下拉候选，数量受单个项目的历史期初笔数约束");
         endpoints.put("PurchaseOrderController#options", "采购订单下拉选项，按关键字/状态过滤，数量受订单规模约束");
         endpoints.put("PurchaseOrderController#warehouseRecommendations", "按采购订单明细返回候选仓库，数量受明细行数约束");
         endpoints.put("SteelQuoteCalendarController#list", "按日期区间返回日历，前端按月/周请求，区间长度受 UI 约束");

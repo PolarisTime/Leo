@@ -31,6 +31,7 @@ import java.util.TreeSet;
 public class SourceAllocationLockService {
 
     // 全局固定加锁序（表名字典序）：父表先于子表，跨方法一致。
+    private static final int RANK_PROJECT_OPENING_BALANCE = 5;
     private static final int RANK_FREIGHT_BILL = 10;
     private static final int RANK_PURCHASE_INBOUND = 20;
     private static final int RANK_PURCHASE_INBOUND_ITEM = 21;
@@ -125,6 +126,18 @@ public class SourceAllocationLockService {
         execute(List.of(
                 documentStep(RANK_CUSTOMER_STATEMENT, "st_customer_statement", "客户对账单", customerStatementIds),
                 documentStep(RANK_FREIGHT_STATEMENT, "st_freight_statement", "物流对账单", freightStatementIds)
+        ));
+    }
+
+    /**
+     * 锁定收款单核销来源（项目期初欠款 + 客户对账单），按全局表名顺序升序加锁避免 AB-BA 死锁。
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockReceiptAllocationSources(Collection<Long> openingBalanceIds,
+                                             Collection<Long> customerStatementIds) {
+        execute(List.of(
+                documentStep(RANK_PROJECT_OPENING_BALANCE, "fm_project_opening_balance", "项目期初往来", openingBalanceIds),
+                documentStep(RANK_CUSTOMER_STATEMENT, "st_customer_statement", "客户对账单", customerStatementIds)
         ));
     }
 

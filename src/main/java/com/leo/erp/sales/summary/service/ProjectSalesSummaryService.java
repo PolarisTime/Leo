@@ -6,6 +6,7 @@ import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.common.support.TradeItemCalculator;
 import com.leo.erp.common.support.ValidationMessages;
 import com.leo.erp.master.api.ProjectQuery;
+import com.leo.erp.sales.api.ProjectOpeningBalanceMetricsQuery;
 import com.leo.erp.sales.api.ProjectReconciledMetricsQuery;
 import com.leo.erp.sales.contract.repository.SalesContractRepository;
 import com.leo.erp.sales.contract.repository.SalesOrderContractMetricsRepository;
@@ -49,19 +50,22 @@ public class ProjectSalesSummaryService {
     private final SalesOutboundRepository outboundRepository;
     private final SalesReturnRepository returnRepository;
     private final ProjectReconciledMetricsQuery reconciledMetricsQuery;
+    private final ProjectOpeningBalanceMetricsQuery openingBalanceMetricsQuery;
 
     public ProjectSalesSummaryService(ProjectQuery projectQuery,
                                       SalesContractRepository contractRepository,
                                       SalesOrderContractMetricsRepository orderMetricsRepository,
                                       SalesOutboundRepository outboundRepository,
                                       SalesReturnRepository returnRepository,
-                                      ProjectReconciledMetricsQuery reconciledMetricsQuery) {
+                                      ProjectReconciledMetricsQuery reconciledMetricsQuery,
+                                      ProjectOpeningBalanceMetricsQuery openingBalanceMetricsQuery) {
         this.projectQuery = projectQuery;
         this.contractRepository = contractRepository;
         this.orderMetricsRepository = orderMetricsRepository;
         this.outboundRepository = outboundRepository;
         this.returnRepository = returnRepository;
         this.reconciledMetricsQuery = reconciledMetricsQuery;
+        this.openingBalanceMetricsQuery = openingBalanceMetricsQuery;
     }
 
     /**
@@ -114,6 +118,21 @@ public class ProjectSalesSummaryService {
 
         SalesContractQuota quota = resolveQuota(projectId, orderAmount, orderTonnage);
 
+        ProjectOpeningBalanceMetricsQuery.ProjectOpeningBalanceMetrics opening = resolveOpeningMetrics(projectId);
+        BigDecimal openingReceivableAmount = TradeItemCalculator.scaleAmount(opening.openingReceivableAmount());
+        BigDecimal openingSettledAmount = TradeItemCalculator.scaleAmount(opening.openingSettledAmount());
+        BigDecimal openingRemainingAmount = TradeItemCalculator.scaleAmount(opening.openingRemainingAmount());
+        BigDecimal openingAdvanceAmount = TradeItemCalculator.scaleAmount(opening.openingAdvanceAmount());
+        BigDecimal openingNetBalance = TradeItemCalculator.scaleAmount(opening.openingNetBalance());
+        BigDecimal projectAuditedReceiptAmount = TradeItemCalculator.scaleAmount(opening.projectAuditedReceiptAmount());
+        // 唯一口径：项目总欠款 = (期初欠款 − 期初预收) + 系统已送货 − 项目已审核客户收款总额（含期初核销与对账单核销，不重复扣减）。
+        BigDecimal projectTotalDebtAmount = TradeItemCalculator.scaleAmount(
+                openingReceivableAmount
+                        .subtract(openingAdvanceAmount)
+                        .add(deliveredAmount)
+                        .subtract(projectAuditedReceiptAmount)
+        );
+
         return new ProjectSalesSummaryResponse(
                 project.id(),
                 project.name(),
@@ -134,7 +153,13 @@ public class ProjectSalesSummaryService {
                 quota.exceededTonnage(),
                 quota.amountUsageRate(),
                 quota.tonnageUsageRate(),
-                quota.message()
+                quota.message(),
+                openingReceivableAmount,
+                openingSettledAmount,
+                openingRemainingAmount,
+                openingAdvanceAmount,
+                openingNetBalance,
+                projectTotalDebtAmount
         );
     }
 
@@ -143,6 +168,15 @@ public class ProjectSalesSummaryService {
         ProjectReconciledMetricsQuery.ProjectReconciledMetrics metrics =
                 reconciledMetricsQuery.findByProjectId(projectId);
         return metrics == null ? ProjectReconciledMetricsQuery.ProjectReconciledMetrics.ZERO : metrics;
+    }
+
+    private ProjectOpeningBalanceMetricsQuery.ProjectOpeningBalanceMetrics resolveOpeningMetrics(Long projectId) {
+        if (openingBalanceMetricsQuery == null) {
+            return ProjectOpeningBalanceMetricsQuery.ProjectOpeningBalanceMetrics.ZERO;
+        }
+        ProjectOpeningBalanceMetricsQuery.ProjectOpeningBalanceMetrics metrics =
+                openingBalanceMetricsQuery.findByProjectId(projectId);
+        return metrics == null ? ProjectOpeningBalanceMetricsQuery.ProjectOpeningBalanceMetrics.ZERO : metrics;
     }
 
     /**

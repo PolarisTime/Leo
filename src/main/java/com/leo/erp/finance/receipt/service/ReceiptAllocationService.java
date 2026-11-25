@@ -7,11 +7,13 @@ import com.leo.erp.common.support.ManagedEntityItemSupport;
 import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.common.support.TradeItemCalculator;
 import com.leo.erp.finance.common.service.SettlementAllocationRule;
+import com.leo.erp.finance.openingbalance.service.ProjectOpeningBalanceSnapshot;
 import com.leo.erp.finance.receipt.domain.entity.Receipt;
 import com.leo.erp.finance.receipt.domain.entity.ReceiptAllocation;
 import com.leo.erp.finance.receipt.web.dto.ReceiptAllocationRequest;
 import com.leo.erp.finance.receipt.web.dto.ReceiptRequest;
 import com.leo.erp.statement.api.CustomerStatementApi;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -27,9 +29,13 @@ public class ReceiptAllocationService {
     static final String RECEIPT_STATUS_SETTLED = StatusConstants.AUDITED;
 
     private final ReceiptStatementAllocationValidator statementAllocationValidator;
+    private final ReceiptOpeningBalanceAllocationValidator openingBalanceAllocationValidator;
 
-    public ReceiptAllocationService(ReceiptStatementAllocationValidator statementAllocationValidator) {
+    @Autowired
+    public ReceiptAllocationService(ReceiptStatementAllocationValidator statementAllocationValidator,
+                                    ReceiptOpeningBalanceAllocationValidator openingBalanceAllocationValidator) {
         this.statementAllocationValidator = statementAllocationValidator;
+        this.openingBalanceAllocationValidator = openingBalanceAllocationValidator;
     }
 
     AllocationApplyResult applyAllocations(
@@ -44,7 +50,8 @@ public class ReceiptAllocationService {
         Long resolvedProjectId = null;
         SettlementCompanySnapshot settlementCompany = SettlementCompanySnapshot.EMPTY;
         BigDecimal totalAllocatedAmount = BigDecimal.ZERO;
-        Map<Long, BigDecimal> requestAllocatedAmountMap = new HashMap<>();
+        Map<Long, BigDecimal> requestStatementAllocatedMap = new HashMap<>();
+        Map<Long, BigDecimal> requestOpeningAllocatedMap = new HashMap<>();
         List<ReceiptAllocation> items = ManagedEntityItemSupport.syncById(
                 new ArrayList<>(entity.getItems()),
                 allocationRequests,
@@ -57,27 +64,61 @@ public class ReceiptAllocationService {
 
         for (int i = 0; i < allocationRequests.size(); i++) {
             ReceiptAllocationRequest source = allocationRequests.get(i);
-            BigDecimal allocatedAmount = normalizeAllocatedAmount(source.allocatedAmount(), i + 1);
-            CustomerStatementApi.Snapshot statement = statementAllocationValidator.validate(
-                    request,
-                    nextStatus,
-                    entity.getId(),
+            int lineNo = i + 1;
+            BigDecimal allocatedAmount = normalizeAllocatedAmount(source.allocatedAmount(), lineNo);
+            AllocationSourceTarget target = resolveAllocationTarget(
                     source.sourceCustomerStatementId(),
-                    allocatedAmount,
-                    requestAllocatedAmountMap,
-                    i + 1
+                    source.sourceOpeningBalanceId(),
+                    lineNo
             );
-            resolvedCustomerId = mergeIdentity(resolvedCustomerId, statement.customerId(), "客户");
-            resolvedProjectId = mergeIdentity(resolvedProjectId, statement.projectId(), "项目");
-            resolvedCustomerCode = mergeCustomerCode(resolvedCustomerCode, statement.customerCode());
-            settlementCompany = mergeSettlementCompany(settlementCompany, statement, i + 1);
-
             ReceiptAllocation item = items.get(i);
             item.setReceipt(entity);
-            item.setLineNo(i + 1);
-            item.setSourceCustomerStatementId(statement.id());
-            item.setSourceCustomerStatementId(statement.id());
+            item.setLineNo(lineNo);
             item.setAllocatedAmount(allocatedAmount);
+
+            if (target.isStatement()) {
+                CustomerStatementApi.Snapshot statement = statementAllocationValidator.validate(
+                        request,
+                        nextStatus,
+                        entity.getId(),
+                        target.statementId(),
+                        allocatedAmount,
+                        requestStatementAllocatedMap,
+                        lineNo
+                );
+                resolvedCustomerId = mergeIdentity(resolvedCustomerId, statement.customerId(), "客户");
+                resolvedProjectId = mergeIdentity(resolvedProjectId, statement.projectId(), "项目");
+                resolvedCustomerCode = mergeCustomerCode(resolvedCustomerCode, statement.customerCode());
+                settlementCompany = mergeSettlementCompany(
+                        settlementCompany,
+                        statement.settlementCompanyId(),
+                        statement.settlementCompanyName(),
+                        lineNo
+                );
+                item.setSourceCustomerStatementId(statement.id());
+                item.setSourceOpeningBalanceId(null);
+            } else {
+                ProjectOpeningBalanceSnapshot opening = openingBalanceAllocationValidator.validate(
+                        request,
+                        nextStatus,
+                        entity.getId(),
+                        target.openingBalanceId(),
+                        allocatedAmount,
+                        requestOpeningAllocatedMap,
+                        lineNo
+                );
+                resolvedCustomerId = mergeIdentity(resolvedCustomerId, opening.customerId(), "客户");
+                resolvedProjectId = mergeIdentity(resolvedProjectId, opening.projectId(), "项目");
+                resolvedCustomerCode = mergeCustomerCode(resolvedCustomerCode, opening.customerCode());
+                settlementCompany = mergeSettlementCompany(
+                        settlementCompany,
+                        opening.settlementCompanyId(),
+                        opening.settlementCompanyName(),
+                        lineNo
+                );
+                item.setSourceCustomerStatementId(null);
+                item.setSourceOpeningBalanceId(opening.id());
+            }
             totalAllocatedAmount = totalAllocatedAmount.add(allocatedAmount);
         }
 
@@ -118,27 +159,64 @@ public class ReceiptAllocationService {
                 totalAllocatedAmount(entity.getItems()),
                 entity.getAmount()
         );
-        Map<Long, BigDecimal> requestAllocatedAmountMap = new HashMap<>();
+        Map<Long, BigDecimal> requestStatementAllocatedMap = new HashMap<>();
+        Map<Long, BigDecimal> requestOpeningAllocatedMap = new HashMap<>();
         String resolvedCustomerCode = null;
         Long resolvedCustomerId = null;
         Long resolvedProjectId = null;
         SettlementCompanySnapshot settlementCompany = SettlementCompanySnapshot.EMPTY;
         for (int i = 0; i < entity.getItems().size(); i++) {
             ReceiptAllocation item = entity.getItems().get(i);
-            CustomerStatementApi.Snapshot statement = statementAllocationValidator.validate(
-                    request,
-                    nextStatus,
-                    entity.getId(),
+            int lineNo = i + 1;
+            AllocationSourceTarget target = resolveAllocationTarget(
                     item.getSourceCustomerStatementId(),
-                    TradeItemCalculator.safeBigDecimal(item.getAllocatedAmount()),
-                    requestAllocatedAmountMap,
-                    i + 1
+                    item.getSourceOpeningBalanceId(),
+                    lineNo
             );
-            item.setSourceCustomerStatementId(statement.id());
-            resolvedCustomerId = mergeIdentity(resolvedCustomerId, statement.customerId(), "客户");
-            resolvedProjectId = mergeIdentity(resolvedProjectId, statement.projectId(), "项目");
-            resolvedCustomerCode = mergeCustomerCode(resolvedCustomerCode, statement.customerCode());
-            settlementCompany = mergeSettlementCompany(settlementCompany, statement, i + 1);
+            BigDecimal allocatedAmount = TradeItemCalculator.safeBigDecimal(item.getAllocatedAmount());
+            if (target.isStatement()) {
+                CustomerStatementApi.Snapshot statement = statementAllocationValidator.validate(
+                        request,
+                        nextStatus,
+                        entity.getId(),
+                        target.statementId(),
+                        allocatedAmount,
+                        requestStatementAllocatedMap,
+                        lineNo
+                );
+                item.setSourceCustomerStatementId(statement.id());
+                item.setSourceOpeningBalanceId(null);
+                resolvedCustomerId = mergeIdentity(resolvedCustomerId, statement.customerId(), "客户");
+                resolvedProjectId = mergeIdentity(resolvedProjectId, statement.projectId(), "项目");
+                resolvedCustomerCode = mergeCustomerCode(resolvedCustomerCode, statement.customerCode());
+                settlementCompany = mergeSettlementCompany(
+                        settlementCompany,
+                        statement.settlementCompanyId(),
+                        statement.settlementCompanyName(),
+                        lineNo
+                );
+            } else {
+                ProjectOpeningBalanceSnapshot opening = openingBalanceAllocationValidator.validate(
+                        request,
+                        nextStatus,
+                        entity.getId(),
+                        target.openingBalanceId(),
+                        allocatedAmount,
+                        requestOpeningAllocatedMap,
+                        lineNo
+                );
+                item.setSourceCustomerStatementId(null);
+                item.setSourceOpeningBalanceId(opening.id());
+                resolvedCustomerId = mergeIdentity(resolvedCustomerId, opening.customerId(), "客户");
+                resolvedProjectId = mergeIdentity(resolvedProjectId, opening.projectId(), "项目");
+                resolvedCustomerCode = mergeCustomerCode(resolvedCustomerCode, opening.customerCode());
+                settlementCompany = mergeSettlementCompany(
+                        settlementCompany,
+                        opening.settlementCompanyId(),
+                        opening.settlementCompanyName(),
+                        lineNo
+                );
+            }
         }
         entity.setCustomerCode(mergeCustomerCode(entity.getCustomerCode(), resolvedCustomerCode));
         entity.setCustomerId(mergeIdentity(entity.getCustomerId(), resolvedCustomerId, "客户"));
@@ -156,7 +234,7 @@ public class ReceiptAllocationService {
         if (normalizedNextCode == null || normalizedCurrentCode.equals(normalizedNextCode)) {
             return normalizedCurrentCode;
         }
-        throw new BusinessException(ErrorCode.BUSINESS_ERROR, "同一收款单不能核销不同客户编码的对账单");
+        throw new BusinessException(ErrorCode.BUSINESS_ERROR, "同一收款单不能核销不同客户编码的来源单据");
     }
 
     private Long mergeIdentity(Long currentId, Long nextId, String label) {
@@ -166,7 +244,7 @@ public class ReceiptAllocationService {
         if (nextId == null || currentId.equals(nextId)) {
             return currentId;
         }
-        throw new BusinessException(ErrorCode.BUSINESS_ERROR, "同一收款单不能核销不同" + label + "ID的对账单");
+        throw new BusinessException(ErrorCode.BUSINESS_ERROR, "同一收款单不能核销不同" + label + "ID的来源单据");
     }
 
     BigDecimal totalAllocatedAmount(List<ReceiptAllocation> items) {
@@ -186,13 +264,31 @@ public class ReceiptAllocationService {
                         .map(item -> new ReceiptAllocationRequest(
                                 item.getId(),
                                 item.getSourceCustomerStatementId(),
+                                item.getSourceOpeningBalanceId(),
                                 item.getAllocatedAmount()
                         ))
                         .toList();
             }
             return List.of();
         }
-        return List.of(new ReceiptAllocationRequest(null, request.sourceCustomerStatementId(), request.amount()));
+        return List.of(new ReceiptAllocationRequest(
+                null, request.sourceCustomerStatementId(), null, request.amount()));
+    }
+
+    private AllocationSourceTarget resolveAllocationTarget(Long statementId, Long openingBalanceId, int lineNo) {
+        if (statementId == null && openingBalanceId == null) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "第" + lineNo + "行核销来源不能为空，请选择客户对账单或项目期初欠款"
+            );
+        }
+        if (statementId != null && openingBalanceId != null) {
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "第" + lineNo + "行不能同时关联客户对账单与项目期初欠款"
+            );
+        }
+        return new AllocationSourceTarget(statementId, openingBalanceId);
     }
 
     private void assertSettlementAllocationsComplete(String nextStatus,
@@ -231,6 +327,7 @@ public class ReceiptAllocationService {
                         .map(item -> new ReceiptAllocationRequest(
                                 item.getId(),
                                 item.getSourceCustomerStatementId(),
+                                item.getSourceOpeningBalanceId(),
                                 item.getAllocatedAmount()
                         ))
                         .toList()
@@ -242,11 +339,12 @@ public class ReceiptAllocationService {
     }
 
     private SettlementCompanySnapshot mergeSettlementCompany(SettlementCompanySnapshot current,
-                                                             CustomerStatementApi.Snapshot statement,
+                                                             Long companyId,
+                                                             String companyName,
                                                              int lineNo) {
         SettlementCompanySnapshot next = new SettlementCompanySnapshot(
-                statement.settlementCompanyId(),
-                BusinessDocumentValidator.trimToNull(statement.settlementCompanyName())
+                companyId,
+                BusinessDocumentValidator.trimToNull(companyName)
         );
         if (next.isEmpty()) {
             return current;
@@ -255,9 +353,15 @@ public class ReceiptAllocationService {
             return next;
         }
         if (!current.equals(next)) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "第" + lineNo + "行客户对账单结算主体与收款单不一致");
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "第" + lineNo + "行核销来源结算主体与收款单不一致");
         }
         return current;
+    }
+
+    private record AllocationSourceTarget(Long statementId, Long openingBalanceId) {
+        boolean isStatement() {
+            return statementId != null;
+        }
     }
 
     record AllocationApplyResult(

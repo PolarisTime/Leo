@@ -34,6 +34,7 @@ public final class ModuleKeys {
     public static final String RECEIPT = "receipt";
     public static final String PAYMENT = "payment";
     public static final String LEDGER_ADJUSTMENT = "ledger-adjustment";
+    public static final String PROJECT_OPENING_BALANCE = "project-opening-balance";
     public static final String FINANCE_OVERVIEW = "finance-overview";
     public static final String CASH_LEDGER = "cash-ledger";
 

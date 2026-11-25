@@ -161,4 +161,24 @@ public interface CustomerStatementRepository extends JpaRepository<CustomerState
               and statement.deletedFlag = false
             """)
     BigDecimal sumItemWeightTonByProjectId(@Param("projectId") Long projectId);
+
+    /**
+     * 按项目批量汇总未删除客户对账单的期末欠款（closing_amount）合计（红字为负，自然抵消），
+     * 供对账单列表/详情计算「项目累计欠款」（单次 IN 查询，避免 N+1）。
+     */
+    @Query("""
+            select statement.projectId as projectId,
+                   coalesce(sum(statement.closingAmount), 0) as closingAmountSum
+            from CustomerStatement statement
+            where statement.deletedFlag = false
+              and statement.projectId in :projectIds
+            group by statement.projectId
+            """)
+    List<ProjectClosingAmountAggregate> sumClosingAmountByProjectIds(@Param("projectIds") Collection<Long> projectIds);
+
+    interface ProjectClosingAmountAggregate {
+        Long getProjectId();
+
+        BigDecimal getClosingAmountSum();
+    }
 }

@@ -106,7 +106,7 @@
     "left": 28,
     "top": 116,
     "continuationTop": 24,
-    "bottom": 640,
+    "bottom": 616,
     "width": 539,
     "headerHeight": 24,
     "rowHeight": 26,
@@ -268,7 +268,9 @@
       "receiptAmount": "0.00",
       "salesAmount": "0.00",
       "closingAmount": "0.00",
-      "totalWeight": "0.000"
+      "totalWeight": "0.000",
+      "projectOpeningNetBalance": "0.00",
+      "projectCumulativeDebtAmount": "0.00"
     },
     "cells": {
       "category": "合计",
@@ -307,6 +309,15 @@
           "${receiptAmount}",
           "累计欠款金额",
           "${closingAmount}",
+          ""
+        ],
+        [
+          "项目期初净欠款",
+          "${projectOpeningNetBalance}",
+          "项目累计欠款",
+          "${projectCumulativeDebtAmount}",
+          "",
+          "",
           ""
         ]
       ]

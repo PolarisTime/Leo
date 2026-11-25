@@ -1,5 +1,6 @@
 package com.leo.erp.finance.receipt.service;
 
+import com.leo.erp.finance.openingbalance.service.ProjectOpeningBalanceSettlementSyncService;
 import com.leo.erp.finance.receipt.domain.entity.Receipt;
 import com.leo.erp.finance.receipt.domain.entity.ReceiptAllocation;
 import com.leo.erp.statement.api.StatementSettlementSyncCommand;
@@ -21,12 +22,15 @@ class ReceiptSettlementSyncServiceTest {
 
     @Mock
     private StatementSettlementSyncCommand statementSettlementSyncCommand;
+    @Mock
+    private ProjectOpeningBalanceSettlementSyncService openingBalanceSettlementSyncService;
 
     private ReceiptSettlementSyncService service;
 
     @BeforeEach
     void setUp() {
-        service = new ReceiptSettlementSyncService(statementSettlementSyncCommand);
+        service = new ReceiptSettlementSyncService(
+                statementSettlementSyncCommand, openingBalanceSettlementSyncService);
     }
 
     /**
@@ -90,5 +94,19 @@ class ReceiptSettlementSyncServiceTest {
 
         verify(statementSettlementSyncCommand).syncCustomerStatement(1L);
         verifyNoMoreInteractions(statementSettlementSyncCommand);
+    }
+
+    @Test
+    void syncCustomerStatements_shouldSyncOriginalAndCurrentOpeningBalances() {
+        ReceiptAllocation openingItem = new ReceiptAllocation();
+        openingItem.setSourceOpeningBalanceId(88L);
+        Receipt receipt = receipt(List.of(openingItem));
+        receipt.setOriginalAllocationOpeningBalanceIds(new LinkedHashSet<>(List.of(77L)));
+
+        service.syncCustomerStatements(receipt);
+
+        verify(openingBalanceSettlementSyncService).syncOpeningBalance(77L);
+        verify(openingBalanceSettlementSyncService).syncOpeningBalance(88L);
+        verifyNoMoreInteractions(openingBalanceSettlementSyncService);
     }
 }

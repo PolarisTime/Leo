@@ -55,4 +55,50 @@ public interface ReceiptAllocationRepository extends JpaRepository<ReceiptAlloca
             """)
     long countSettledAllocationsByStatementIdAndStatus(@Param("statementId") Long statementId,
                                                         @Param("status") String status);
+
+    @Query("""
+            select coalesce(sum(allocation.allocatedAmount), 0)
+            from ReceiptAllocation allocation
+            join allocation.receipt receipt
+            where receipt.deletedFlag = false
+              and receipt.status = :status
+              and allocation.sourceOpeningBalanceId = :openingBalanceId
+            """)
+    BigDecimal sumAllocatedAmountBySourceOpeningBalanceIdAndReceiptStatus(
+            @Param("openingBalanceId") Long openingBalanceId,
+            @Param("status") String status);
+
+    @Query("""
+            select coalesce(sum(allocation.allocatedAmount), 0)
+            from ReceiptAllocation allocation
+            join allocation.receipt receipt
+            where receipt.deletedFlag = false
+              and receipt.status = :status
+              and allocation.sourceOpeningBalanceId = :openingBalanceId
+              and (:currentReceiptId is null or receipt.id <> :currentReceiptId)
+            """)
+    BigDecimal sumAllocatedAmountBySourceOpeningBalanceIdAndReceiptStatusExcludingReceiptId(
+            @Param("openingBalanceId") Long openingBalanceId,
+            @Param("status") String status,
+            @Param("currentReceiptId") Long currentReceiptId);
+
+    @Query("""
+            select count(allocation.id)
+            from ReceiptAllocation allocation
+            join allocation.receipt receipt
+            where receipt.deletedFlag = false
+              and allocation.sourceOpeningBalanceId = :openingBalanceId
+            """)
+    long countActiveAllocationsBySourceOpeningBalanceId(@Param("openingBalanceId") Long openingBalanceId);
+
+    @Query("""
+            select count(allocation.id)
+            from ReceiptAllocation allocation
+            join allocation.receipt receipt
+            where receipt.deletedFlag = false
+              and receipt.status = :status
+              and allocation.sourceOpeningBalanceId = :openingBalanceId
+            """)
+    long countBySourceOpeningBalanceIdAndReceiptStatus(@Param("openingBalanceId") Long openingBalanceId,
+                                                       @Param("status") String status);
 }

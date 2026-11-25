@@ -70,6 +70,7 @@ public class CompanySettingMutationGuardService {
                 ReferenceCheck.active("fm_receipt", "settlement_company_id", entity.getId()),
                 ReferenceCheck.active("fm_payment", "settlement_company_id", entity.getId()),
                 ReferenceCheck.active("fm_ledger_adjustment", "settlement_company_id", entity.getId()),
+                ReferenceCheck.active("fm_project_opening_balance", "settlement_company_id", entity.getId()),
                 ReferenceCheck.active("sys_print_template", "settlement_company_id", entity.getId())
         ));
     }

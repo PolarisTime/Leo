@@ -107,8 +107,8 @@ class PrintPdfItemGrouperTest {
                     .as("序号/进货日期用真正的跨行合并单元格")
                     .contains("groupIndex", "billTime", "remark");
             assertThat(root.path("summary").path("grid").path("rows").size())
-                    .as("底部累计信息块按参考样式两行")
-                    .isEqualTo(2);
+                    .as("底部累计信息块包含数量/本期往来/项目期初与累计欠款共三行")
+                    .isEqualTo(3);
             assertThat(table.path("fillPage").asBoolean())
                     .as("连续表应尽量画满页面，只在末页预留汇总/条款高度")
                     .isTrue();

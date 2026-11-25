@@ -467,17 +467,47 @@ public class ReceiptService {
     }
 
     private void lockAllocationStatements(Receipt entity, ReceiptRequest request) {
+        TreeSet<Long> openingBalanceIds = new TreeSet<>();
         TreeSet<Long> customerStatementIds = new TreeSet<>();
         if (entity != null && !ReceiptPurposes.isSupplierReceipt(entity.getReceiptPurpose())) {
+            openingBalanceIds.addAll(existingAllocationOpeningBalanceIds(entity));
             customerStatementIds.addAll(existingAllocationStatementIds(entity));
         }
         if (request != null && !ReceiptPurposes.isSupplierReceipt(request.receiptPurpose())) {
+            openingBalanceIds.addAll(requestedAllocationOpeningBalanceIds(request));
             customerStatementIds.addAll(requestedAllocationStatementIds(request));
         }
-        sourceAllocationLockService.lockStatementSources(
-                List.copyOf(customerStatementIds),
-                List.of()
+        if (openingBalanceIds.isEmpty()) {
+            sourceAllocationLockService.lockStatementSources(
+                    List.copyOf(customerStatementIds),
+                    List.of()
+            );
+            return;
+        }
+        sourceAllocationLockService.lockReceiptAllocationSources(
+                List.copyOf(openingBalanceIds),
+                List.copyOf(customerStatementIds)
         );
+    }
+
+    private List<Long> existingAllocationOpeningBalanceIds(Receipt entity) {
+        if (entity.getItems() == null || entity.getItems().isEmpty()) {
+            return List.of();
+        }
+        return entity.getItems().stream()
+                .map(ReceiptAllocation::getSourceOpeningBalanceId)
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private List<Long> requestedAllocationOpeningBalanceIds(ReceiptRequest request) {
+        if (request.items() == null || request.items().isEmpty()) {
+            return List.of();
+        }
+        return request.items().stream()
+                .map(ReceiptAllocationRequest::sourceOpeningBalanceId)
+                .filter(Objects::nonNull)
+                .toList();
     }
 
     private List<Long> existingAllocationStatementIds(Receipt entity) {

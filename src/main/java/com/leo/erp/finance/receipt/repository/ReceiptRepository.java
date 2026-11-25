@@ -76,4 +76,16 @@ public interface ReceiptRepository extends JpaRepository<Receipt, Long>, JpaSpec
     BigDecimal sumAmountBySourceStatementIdAndStatusExcludingId(@Param("statementId") Long statementId,
                                                                 @Param("status") String status,
                                                                 @Param("currentReceiptId") Long currentReceiptId);
+
+    /** 汇总项目下未删除、已审核的客户收款总额（供项目销售汇总计算项目总欠款）。 */
+    @Query("""
+            select coalesce(sum(receipt.amount), 0)
+            from Receipt receipt
+            where receipt.deletedFlag = false
+              and receipt.status = :status
+              and receipt.counterpartyType = '客户'
+              and receipt.projectId = :projectId
+            """)
+    BigDecimal sumCustomerAmountByProjectIdAndStatus(@Param("projectId") Long projectId,
+                                                     @Param("status") String status);
 }

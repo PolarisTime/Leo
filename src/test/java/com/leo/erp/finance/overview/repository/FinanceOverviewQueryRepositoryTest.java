@@ -124,7 +124,12 @@ class FinanceOverviewQueryRepositoryTest {
         repository.overview(filter(), new PageQuery(0, 30, null, null));
 
         assertThat(capturePageSql().getValue())
-                .contains("ORDER BY outstanding_amount DESC, counterparty_name ASC, counterparty_id ASC");
+                .contains("ORDER BY outstanding_amount DESC, counterparty_name ASC, counterparty_id ASC")
+                .contains("FROM fm_project_opening_balance opening")
+                .contains("opening.balance_type = 'RECEIVABLE'")
+                .contains("opening.balance_type = 'ADVANCE'")
+                .contains("opening.status = 'CONFIRMED'")
+                .contains("opening.cutoff_date <= :asOfDate");
     }
 
     /** 核心优化：常规路径下汇总与总数由同一次查询的窗口列提供，不再额外执行统计查询。 */

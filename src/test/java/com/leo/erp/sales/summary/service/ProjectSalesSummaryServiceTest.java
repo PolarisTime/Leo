@@ -4,6 +4,7 @@ import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
 import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.master.api.ProjectQuery;
+import com.leo.erp.sales.api.ProjectOpeningBalanceMetricsQuery;
 import com.leo.erp.sales.api.ProjectReconciledMetricsQuery;
 import com.leo.erp.sales.contract.repository.SalesContractRepository;
 import com.leo.erp.sales.contract.repository.SalesOrderContractMetricsRepository;
@@ -48,6 +49,9 @@ class ProjectSalesSummaryServiceTest {
     @Mock
     private ProjectReconciledMetricsQuery reconciledMetricsQuery;
 
+    @Mock
+    private ProjectOpeningBalanceMetricsQuery openingBalanceMetricsQuery;
+
     private ProjectSalesSummaryService service() {
         return new ProjectSalesSummaryService(
                 projectQuery,
@@ -55,7 +59,8 @@ class ProjectSalesSummaryServiceTest {
                 orderMetricsRepository,
                 outboundRepository,
                 returnRepository,
-                reconciledMetricsQuery
+                reconciledMetricsQuery,
+                openingBalanceMetricsQuery
         );
     }
 
@@ -282,6 +287,36 @@ class ProjectSalesSummaryServiceTest {
         assertThat(response.tonnageUsageRate()).isNull();
         assertThat(response.remainingAmount()).isEqualByComparingTo("-50.00");
         assertThat(response.exceededAmount()).isEqualByComparingTo("50.00");
+    }
+
+    @Test
+    void summarize_withOpeningBalanceAndReceipts_computesProjectTotalDebtWithoutDoubleCounting() {
+        stubProject();
+        stubOrders(null, "100.00", "10.00000000");
+        stubDelivered("50.00", "0", "5.00000000", "0");
+        stubReconciled("50.00", "5.00000000");
+        when(contractRepository.countByProjectIdAndStatusInAndDeletedFlagFalse(
+                PROJECT_ID, StatusConstants.SALES_CONTRACT_QUOTA_STATUSES)).thenReturn(0L);
+        // 期初欠款 100，已核销 30（剩余 70），期初预收 10（净期初 60）；项目已审核客户收款总额 30（即核销期初的那笔）。
+        // 项目总欠款 = (100 - 10) + 50 - 30 = 110（= 期初净欠款 60 + 系统未收 50，不重复扣减 30）。
+        when(openingBalanceMetricsQuery.findByProjectId(PROJECT_ID)).thenReturn(
+                new ProjectOpeningBalanceMetricsQuery.ProjectOpeningBalanceMetrics(
+                        new BigDecimal("100.00"),
+                        new BigDecimal("30.00"),
+                        new BigDecimal("70.00"),
+                        new BigDecimal("10.00"),
+                        new BigDecimal("60.00"),
+                        new BigDecimal("30.00")
+                ));
+
+        ProjectSalesSummaryResponse response = service().summarize(PROJECT_ID, null, null, null);
+
+        assertThat(response.openingReceivableAmount()).isEqualByComparingTo("100.00");
+        assertThat(response.openingSettledAmount()).isEqualByComparingTo("30.00");
+        assertThat(response.openingRemainingAmount()).isEqualByComparingTo("70.00");
+        assertThat(response.openingAdvanceAmount()).isEqualByComparingTo("10.00");
+        assertThat(response.openingNetBalance()).isEqualByComparingTo("60.00");
+        assertThat(response.projectTotalDebtAmount()).isEqualByComparingTo("110.00");
     }
 
     private void stubProject() {

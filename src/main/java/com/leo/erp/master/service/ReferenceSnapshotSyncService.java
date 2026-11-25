@@ -21,8 +21,9 @@ public class ReferenceSnapshotSyncService {
 
     public void syncCustomerName(Long id, String name) {
         updateSnapshot("customer_id", "customer_name", id, name,
-                "ct_sales_contract", "fm_invoice_issue", "fm_receipt", "lg_freight_bill_item",
-                "so_sales_order", "so_sales_outbound", "st_customer_statement", "st_freight_statement_item");
+                "ct_sales_contract", "fm_invoice_issue", "fm_project_opening_balance", "fm_receipt",
+                "lg_freight_bill_item", "so_sales_order", "so_sales_outbound", "st_customer_statement",
+                "st_freight_statement_item");
     }
 
     public void syncSupplierName(Long id, String name) {
@@ -33,8 +34,9 @@ public class ReferenceSnapshotSyncService {
 
     public void syncProjectName(Long id, String name) {
         updateSnapshot("project_id", "project_name", id, name,
-                "ct_sales_contract", "fm_invoice_issue", "fm_ledger_adjustment", "fm_receipt", "lg_freight_bill_item",
-                "so_sales_order", "so_sales_outbound", "st_customer_statement", "st_freight_statement_item");
+                "ct_sales_contract", "fm_invoice_issue", "fm_ledger_adjustment", "fm_project_opening_balance",
+                "fm_receipt", "lg_freight_bill_item", "so_sales_order", "so_sales_outbound", "st_customer_statement",
+                "st_freight_statement_item");
     }
 
     public void syncWarehouseName(Long id, String name) {
