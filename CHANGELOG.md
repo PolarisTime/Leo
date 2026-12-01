@@ -1,3 +1,11 @@
+# [19.7.0](https://github.com/PolarisTime/Leo/compare/v19.6.0...v19.7.0) (2026-12-01)
+
+
+### Features
+
+* **finance:** 支持项目级系统启用前期初往来登记及下游财务联动 ([d87c0ee](https://github.com/PolarisTime/Leo/commit/d87c0eeaa662a71ac044e34e0c5d6d74729afb52))
+* **supplier-price:** 新增已有报价供应商聚合查询接口 ([3c18905](https://github.com/PolarisTime/Leo/commit/3c189056ac7423fcf8908f28b6496e0537c222cb))
+
 # [19.6.0](https://github.com/PolarisTime/Leo/compare/v19.5.1...v19.6.0) (2026-11-24)
 
 
