@@ -8,9 +8,12 @@ import com.leo.erp.market.quotation.domain.entity.QuoteSheetEditLock;
 import com.leo.erp.market.quotation.repository.QuoteSheetEditLockRepository;
 import com.leo.erp.market.quotation.repository.QuoteSheetRepository;
 import com.leo.erp.market.quotation.web.dto.QuoteSheetEditLockResponse;
+import com.leo.erp.system.operationlog.api.OperationLogCommand;
+import com.leo.erp.system.operationlog.api.OperationLogRecorder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -25,6 +28,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -41,13 +45,17 @@ class QuoteSheetEditLockServiceTest {
     @Mock
     private SnowflakeIdGenerator snowflakeIdGenerator;
 
+    @Mock
+    private OperationLogRecorder operationLogRecorder;
+
     private MutableClock clock;
     private QuoteSheetEditLockService service;
 
     @BeforeEach
     void setUp() {
         clock = new MutableClock(Instant.parse("2026-09-17T00:00:00Z"), ZoneId.of("Asia/Shanghai"));
-        service = new QuoteSheetEditLockService(repository, sheetRepository, snowflakeIdGenerator, clock);
+        service = new QuoteSheetEditLockService(
+                repository, sheetRepository, snowflakeIdGenerator, clock, operationLogRecorder);
     }
 
     private LocalDateTime now() {
@@ -60,7 +68,11 @@ class QuoteSheetEditLockServiceTest {
 
     /** 签出路径先对父单据行加锁, 使用独立的锁定读桩。 */
     private void sheetLockable(Long sheetId) {
-        when(sheetRepository.findActiveForUpdate(sheetId)).thenReturn(Optional.of(new QuoteSheet()));
+        QuoteSheet sheet = new QuoteSheet();
+        sheet.setId(sheetId);
+        sheet.setSheetNo(String.valueOf(sheetId));
+        sheet.setName("9月17日报单");
+        when(sheetRepository.findActiveForUpdate(sheetId)).thenReturn(Optional.of(sheet));
     }
 
     @Test
@@ -78,6 +90,7 @@ class QuoteSheetEditLockServiceTest {
         assertThat(response.ownerName()).isEqualTo("张三");
         assertThat(response.expiresAt()).isAfter(response.acquiredAt());
         assertThat(response.ttlSeconds()).isEqualTo(QuoteSheetEditLockService.DEFAULT_TTL_SECONDS);
+        verify(operationLogRecorder, never()).record(any());
     }
 
     @Test
@@ -91,6 +104,7 @@ class QuoteSheetEditLockServiceTest {
 
         assertThat(response.mine()).isTrue();
         verify(snowflakeIdGenerator, never()).nextId();
+        verify(operationLogRecorder, never()).record(any());
     }
 
     @Test
@@ -102,10 +116,11 @@ class QuoteSheetEditLockServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("李四")
                 .hasMessageContaining("签出编辑");
+        verify(operationLogRecorder, never()).record(any());
     }
 
     @Test
-    void acquire_forceTakeover_otherActiveLockSucceeds() {
+    void acquire_forceTakeover_otherActiveLockSucceedsAndRecordsAuditLog() {
         sheetLockable(9L);
         when(repository.findBySheetIdForUpdate(9L)).thenReturn(Optional.of(activeLock(8L, "李四")));
         when(repository.saveAndFlush(any(QuoteSheetEditLock.class)))
@@ -115,10 +130,40 @@ class QuoteSheetEditLockServiceTest {
 
         assertThat(response.mine()).isTrue();
         assertThat(response.ownerName()).isEqualTo("张三");
+
+        ArgumentCaptor<OperationLogCommand> captor = ArgumentCaptor.forClass(OperationLogCommand.class);
+        verify(operationLogRecorder).record(captor.capture());
+        OperationLogCommand command = captor.getValue();
+        assertThat(command.moduleName()).isEqualTo("报单比价");
+        assertThat(command.actionType()).isEqualTo("强制接管编辑锁");
+        assertThat(command.businessNo()).isEqualTo("9月17日报单");
+        assertThat(command.recordId()).isEqualTo(9L);
+        assertThat(command.moduleKey()).isEqualTo("quote-sheet");
+        assertThat(command.requestMethod()).isEqualTo("POST");
+        assertThat(command.requestPath()).contains("/quote-sheets/9/edit-locks?force=true");
+        assertThat(command.resultStatus()).isEqualTo("SUCCESS");
+        assertThat(command.operatorId()).isEqualTo(7L);
+        assertThat(command.operatorName()).isEqualTo("张三");
+        assertThat(command.remark()).contains("李四").contains("8").contains("张三").contains("7");
     }
 
     @Test
-    void acquire_expiredOtherLock_takesOver() {
+    void acquire_forceTakeover_auditFailureDoesNotAbortLockAcquisition() {
+        sheetLockable(9L);
+        when(repository.findBySheetIdForUpdate(9L)).thenReturn(Optional.of(activeLock(8L, "李四")));
+        when(repository.saveAndFlush(any(QuoteSheetEditLock.class)))
+                .thenAnswer((invocation) -> invocation.getArgument(0));
+        doThrow(new RuntimeException("audit db busy")).when(operationLogRecorder).record(any());
+
+        QuoteSheetEditLockResponse response = service.acquire(9L, 7L, "张三", true);
+
+        assertThat(response.mine()).isTrue();
+        assertThat(response.ownerName()).isEqualTo("张三");
+        verify(operationLogRecorder).record(any());
+    }
+
+    @Test
+    void acquire_expiredOtherLock_takesOverWithoutForceAuditLog() {
         sheetLockable(9L);
         QuoteSheetEditLock expired = activeLock(8L, "李四");
         expired.setExpiresAt(now().minusSeconds(5));
@@ -126,10 +171,11 @@ class QuoteSheetEditLockServiceTest {
         when(repository.saveAndFlush(any(QuoteSheetEditLock.class)))
                 .thenAnswer((invocation) -> invocation.getArgument(0));
 
-        QuoteSheetEditLockResponse response = service.acquire(9L, 7L, "张三");
+        QuoteSheetEditLockResponse response = service.acquire(9L, 7L, "张三", true);
 
         assertThat(response.mine()).isTrue();
         assertThat(response.ownerName()).isEqualTo("张三");
+        verify(operationLogRecorder, never()).record(any());
     }
 
     @Test

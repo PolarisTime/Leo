@@ -16,6 +16,7 @@ import com.leo.erp.market.web.dto.SteelQuoteSyncRecordResponse;
 import com.leo.erp.market.web.dto.SteelQuoteSyncResponse;
 import com.leo.erp.security.permission.PermissionCodes;
 import com.leo.erp.security.permission.RequirePermission;
+import com.leo.erp.system.operationlog.support.OperationLoggable;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -68,6 +69,7 @@ public class SteelQuoteSyncController {
     @ApiResponse(responseCode = "202", description = "同步完成")
     @PostMapping
     @ResponseStatus(HttpStatus.ACCEPTED)
+    @OperationLoggable(moduleName = "钢材行情同步", actionType = "手动同步")
     @RequirePermission(PermissionCodes.STEEL_QUOTE_SYNCS_SYNC)
     public ResponseEntity<SteelQuoteSyncResponse> create(@Valid @RequestBody(required = false)
                                                          SteelQuoteSyncRequest request) {

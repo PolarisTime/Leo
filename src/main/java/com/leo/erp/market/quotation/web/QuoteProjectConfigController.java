@@ -13,6 +13,7 @@ import com.leo.erp.market.quotation.web.dto.QuoteProjectEffectiveBrandsResponse;
 import com.leo.erp.market.quotation.web.dto.QuoteProjectHrb400eFallbackRequest;
 import com.leo.erp.security.permission.PermissionCodes;
 import com.leo.erp.security.permission.RequirePermission;
+import com.leo.erp.system.operationlog.support.OperationLoggable;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -72,6 +73,7 @@ public class QuoteProjectConfigController {
             description = "整体替换该项目配置(幂等); 不存在则创建。要求资源版本前置条件头 " + VERSION_HEADER
                     + "; 缺少版本返回 428, 版本不匹配返回 412; 响应头回传最新版本。")
     @PutMapping("/{projectId}")
+    @OperationLoggable(moduleName = "比价项目配置", actionType = "保存", recordIdField = "projectId")
     @RequirePermission(PermissionCodes.QUOTE_SHEETS_UPDATE)
     public ResponseEntity<QuoteProjectConfigResponse> save(
             @PathVariable @SnowflakeId Long projectId,
@@ -89,6 +91,7 @@ public class QuoteProjectConfigController {
             description = "直接持久化到项目资料（md_project.quote_hrb400e_fallback），不覆写运费配置；"
                     + "返回最新项目比价配置投影与资源版本头。需 QUOTE_SHEETS_UPDATE 权限。")
     @PatchMapping("/{projectId}/hrb400e-fallback")
+    @OperationLoggable(moduleName = "比价项目配置", actionType = "切换代取开关", recordIdField = "projectId")
     @RequirePermission(PermissionCodes.QUOTE_SHEETS_UPDATE)
     public ResponseEntity<QuoteProjectConfigResponse> updateHrb400eFallback(
             @PathVariable @SnowflakeId Long projectId,

@@ -1,5 +1,6 @@
 package com.leo.erp.sales.order.service;
 
+import com.leo.erp.common.support.DocumentStatus;
 import com.leo.erp.common.support.ModuleCatalog;
 import com.leo.erp.common.support.ModuleKeys;
 import com.leo.erp.common.support.StatusConstants;
@@ -119,7 +120,8 @@ public class SalesOrderCompletionSyncService {
             publishStatusEvent(
                     order,
                     "SALES_ORDER_DELIVERY_VERIFIED",
-                    StatusConstants.DELIVERY_VERIFICATION,
+                    // action_type 仍是中文动作名（不在 V219 迁移范围），与「审核/退回已审核/完成销售」保持同一风格
+                    DocumentStatus.DELIVERY_VERIFICATION.label(),
                     "销售订单状态 已审核 -> 交付核定"
             );
             return true;

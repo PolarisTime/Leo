@@ -97,7 +97,7 @@ class SalesOrderCompletionSyncServiceTest {
         assertThat(order.getStatus()).isEqualTo(StatusConstants.DELIVERY_VERIFICATION);
         verify(salesOrderRepository).saveAll(List.of(order));
         verify(eventPublisher).publish(eq("SALES_ORDER_DELIVERY_VERIFIED"), anyString(), anyString(),
-                anyString(), anyString(), eq(1L), anyString(), anyString());
+                eq("交付核定"), anyString(), eq(1L), anyString(), anyString());
     }
 
     @Test
@@ -202,7 +202,7 @@ class SalesOrderCompletionSyncServiceTest {
         assertThat(order.getStatus()).isEqualTo(StatusConstants.AUDITED);
         verify(salesOrderRepository).saveAll(List.of(order));
         verify(eventPublisher).publish(eq("SALES_ORDER_DELIVERY_REOPENED"), anyString(), anyString(),
-                anyString(), anyString(), eq(1L), anyString(), anyString());
+                eq("退回已审核"), anyString(), eq(1L), anyString(), anyString());
     }
 
     @Test

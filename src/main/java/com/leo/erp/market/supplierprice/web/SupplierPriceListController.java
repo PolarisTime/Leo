@@ -12,6 +12,7 @@ import com.leo.erp.market.supplierprice.web.dto.SupplierPriceGridResponse;
 import com.leo.erp.market.supplierprice.web.dto.SupplierPriceListRequests;
 import com.leo.erp.security.permission.PermissionCodes;
 import com.leo.erp.security.permission.RequirePermission;
+import com.leo.erp.system.operationlog.support.OperationLoggable;
 import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.Operation;
 import org.springframework.http.ResponseEntity;
@@ -93,6 +94,7 @@ public class SupplierPriceListController {
     @Operation(summary = "新增价格表列（接入供应商）", description = "在指定品牌下接入一家供应商，成功返回 201 与 Location /supplier-price-lists/{id}，响应体为该列（表头 + 规格条目，id 为雪花 ID 字符串）。重复提交需 Idempotency-Key（类级强制）。需 SUPPLIER_PRICE_LISTS_CREATE 权限。")
     @PostMapping
     @Created
+    @OperationLoggable(moduleName = "供应商价格表", actionType = "新增", businessNoFields = {"brandName"})
     @RequirePermission(PermissionCodes.SUPPLIER_PRICE_LISTS_CREATE)
     public ResponseEntity<SupplierPriceGridResponse.Column> addColumn(
             @Valid @RequestBody SupplierPriceListRequests.AddColumn request) {
@@ -107,6 +109,7 @@ public class SupplierPriceListController {
     @Operation(summary = "删除价格表列（软删）", description = "软删除某品牌下某供应商的整列报价，不影响其它品牌；成功返回 204 No Content，重复删除幂等。需 SUPPLIER_PRICE_LISTS_DELETE 权限。")
     @DeleteMapping("/{id}")
     @NoContent
+    @OperationLoggable(moduleName = "供应商价格表", actionType = "删除", recordIdField = "id")
     @RequirePermission(PermissionCodes.SUPPLIER_PRICE_LISTS_DELETE)
     public ResponseEntity<Void> removeColumn(@PathVariable @SnowflakeId Long id) {
         service.removeColumn(id);
@@ -121,6 +124,7 @@ public class SupplierPriceListController {
      */
     @Operation(summary = "整组保存价格表列明细", description = "PUT 全量替换该列全部规格条目（重复提交结果一致）；请求体 expectedVersion 与库中版本不符返回 409。需 SUPPLIER_PRICE_LISTS_UPDATE 权限。")
     @PutMapping("/{id}/items")
+    @OperationLoggable(moduleName = "供应商价格表", actionType = "保存报价", recordIdField = "id")
     @RequirePermission(PermissionCodes.SUPPLIER_PRICE_LISTS_UPDATE)
     public SupplierPriceGridResponse.Column saveItems(
             @PathVariable @SnowflakeId Long id,

@@ -1,6 +1,7 @@
 package com.leo.erp.system.operationlog.support;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerMapping;
@@ -11,7 +12,8 @@ import java.util.Map;
 public class OperationLogMetadataResolver {
 
     public OperationLogMetadata resolveMetadata(HandlerMethod handlerMethod, HttpServletRequest request) {
-        if (handlerMethod.hasMethodAnnotation(DomainEventAudited.class)) {
+        if (handlerMethod.hasMethodAnnotation(SkipOperationLog.class)
+                || handlerMethod.hasMethodAnnotation(DomainEventAudited.class)) {
             return null;
         }
         OperationLoggable operationLoggable = handlerMethod.getMethodAnnotation(OperationLoggable.class);
@@ -25,6 +27,9 @@ public class OperationLogMetadataResolver {
                     operationLoggable.moduleKeyField(),
                     false
             );
+        }
+        if (AnnotatedElementUtils.hasAnnotation(handlerMethod.getBeanType(), SkipOperationLog.class)) {
+            return null;
         }
 
         if (isReadOnlyMethod(request.getMethod())) {

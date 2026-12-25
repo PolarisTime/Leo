@@ -11,6 +11,7 @@ import com.leo.erp.auth.web.dto.UserSettingsUpdateRequest;
 import com.leo.erp.common.api.ApiProblemFactory;
 import com.leo.erp.security.support.SecurityPrincipal;
 import com.leo.erp.system.operationlog.support.OperationLoggable;
+import com.leo.erp.system.operationlog.support.SkipOperationLog;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -84,7 +85,7 @@ public class UserAccountController {
     /**
      * 按分片/列设置保存界面设置（sections 走 LWW；pages 整段替换）。
      *
-     * <p><b>为什么不挂 {@link OperationLoggable}</b>：同步引擎按变更去抖后高频提交，若每次 PUT
+     * <p><b>为什么标注 {@link SkipOperationLog}</b>：同步引擎按变更去抖后高频提交，若每次 PUT
      * 都记一条操作日志，审计表会被「改字号/改页签」这类个人偏好噪声淹没；本接口只改个人偏好、
      * 不碰业务数据，排查时看 {@code sys_user.preferences_json} 与 409 响应就够。</p>
      *
@@ -100,6 +101,7 @@ public class UserAccountController {
                     + "sections 与 serverValue；pages 是列设置、整段替换且不参与 LWW；"
                     + "单分片超过 32KB 或总量超过 256KB 返回 413。")
     @PutMapping("/settings")
+    @SkipOperationLog(reason = "个人界面偏好高频去抖同步，不涉及业务数据")
     public UserSettingsPayload saveSettings(
             @AuthenticationPrincipal SecurityPrincipal principal,
             @Valid @RequestBody(required = false) UserSettingsUpdateRequest request) {

@@ -832,8 +832,8 @@ class QuoteSheetStoreTest {
         when(repository.findByIdAndDeletedFlagFalse(9L)).thenReturn(Optional.of(existing));
         when(repository.saveAndFlush(any(QuoteSheet.class))).thenAnswer((invocation) -> invocation.getArgument(0));
         when(snowflakeIdGenerator.nextId()).thenReturn(777L, 888L);
-        when(supplierQuery.findActiveNormalById(77L))
-                .thenReturn(Optional.of(new SupplierQuery.SupplierSnapshot(
+        when(supplierQuery.findActiveNormalByIds(java.util.Set.of(77L)))
+                .thenReturn(Map.of(77L, new SupplierQuery.SupplierSnapshot(
                         77L, "S001", "杭州物资有限公司", "杭州物资")));
 
         QuoteSheetItemWrite added = store().addItem(9L,
@@ -993,8 +993,8 @@ class QuoteSheetStoreTest {
     void create_resolvesSupplierNameSnapshot() {
         when(snowflakeIdGenerator.nextId()).thenReturn(100L, 201L, 202L, 301L);
         when(repository.saveAndFlush(any(QuoteSheet.class))).thenAnswer((invocation) -> invocation.getArgument(0));
-        when(supplierQuery.findActiveNormalById(77L))
-                .thenReturn(Optional.of(new SupplierQuery.SupplierSnapshot(
+        when(supplierQuery.findActiveNormalByIds(java.util.Set.of(77L)))
+                .thenReturn(Map.of(77L, new SupplierQuery.SupplierSnapshot(
                         77L, "S001", "杭州物资有限公司", "杭州物资")));
 
         QuoteSheetResponse response = store().create(requestWithSupplier(77L));
@@ -1002,6 +1002,42 @@ class QuoteSheetStoreTest {
         QuoteSheetResponse.ItemPriceResponse price = response.items().get(0).prices().get(0);
         assertThat(price.supplierId()).isEqualTo(77L);
         assertThat(price.supplierName()).isEqualTo("杭州物资");
+        verify(supplierQuery).findActiveNormalByIds(java.util.Set.of(77L));
+        verify(supplierQuery, never()).findActiveNormalById(any());
+    }
+
+    @Test
+    void create_batchesDistinctSupplierLookupsAcrossItemsInSingleQuery() {
+        when(snowflakeIdGenerator.nextId()).thenReturn(100L, 201L, 202L, 301L, 302L, 303L, 304L, 305L);
+        when(repository.saveAndFlush(any(QuoteSheet.class))).thenAnswer((invocation) -> invocation.getArgument(0));
+        when(supplierQuery.findActiveNormalByIds(java.util.Set.of(77L, 88L)))
+                .thenReturn(Map.of(
+                        77L, new SupplierQuery.SupplierSnapshot(77L, "S001", "杭州物资有限公司", "杭州物资"),
+                        88L, new SupplierQuery.SupplierSnapshot(88L, "S002", "宁波钢铁有限公司", "宁波钢铁")));
+
+        QuoteSheetRequest batchRequest = new QuoteSheetRequest(
+                "9月9日报单", null, "云潮筝鸣府", LocalDate.of(2026, 9, 9), LocalDate.of(2026, 9, 10), "9:30 上午",
+                new BigDecimal("30"), false, false, "QUOTING", null,
+                List.of(
+                        new QuoteSheetRequest.BrandRequest("中天", new BigDecimal("30"), 0),
+                        new QuoteSheetRequest.BrandRequest("沙钢", new BigDecimal("35"), 1)),
+                List.of(
+                        new QuoteSheetRequest.ItemRequest("螺纹钢", "HRB400E", 12, "9米", new BigDecimal("10"),
+                                List.of(
+                                        new QuoteSheetRequest.ItemPriceRequest("中天", new BigDecimal("3280"), 77L),
+                                        new QuoteSheetRequest.ItemPriceRequest("沙钢", new BigDecimal("3290"), 88L))),
+                        new QuoteSheetRequest.ItemRequest("盘螺", "HRB400E", 8, "9米", new BigDecimal("5"),
+                                List.of(
+                                        new QuoteSheetRequest.ItemPriceRequest("中天", new BigDecimal("3310"), 77L)))));
+
+        QuoteSheetResponse response = store().create(batchRequest);
+
+        assertThat(response.items()).hasSize(2);
+        assertThat(response.items().get(0).prices().get(0).supplierName()).isEqualTo("杭州物资");
+        assertThat(response.items().get(0).prices().get(1).supplierName()).isEqualTo("宁波钢铁");
+        assertThat(response.items().get(1).prices().get(0).supplierName()).isEqualTo("杭州物资");
+        verify(supplierQuery).findActiveNormalByIds(java.util.Set.of(77L, 88L));
+        verify(supplierQuery, never()).findActiveNormalById(any());
     }
 
     // ------------------------------------------- 现货价「抗震牌号代取」来源材质落库
@@ -1081,7 +1117,7 @@ class QuoteSheetStoreTest {
 
     @Test
     void create_rejectsUnknownSupplier() {
-        when(supplierQuery.findActiveNormalById(404L)).thenReturn(Optional.empty());
+        when(supplierQuery.findActiveNormalByIds(java.util.Set.of(404L))).thenReturn(Map.of());
 
         assertThatThrownBy(() -> store().create(requestWithSupplier(404L)))
                 .isInstanceOf(BusinessException.class)

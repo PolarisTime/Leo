@@ -210,4 +210,43 @@ class QuoteSheetServiceTest {
         verify(notifier).notifyChanged("quote-sheet:9", "item-deleted", "9");
         verify(notifier).notifyChanged("quote-sheet:9", "sheet-deleted", "9");
     }
+
+    @Test
+    void update_rechecksEditLockInsideLockOnRetryAndAbortsAfterTakeover() {
+        when(store.update(eq(9L), any(), eq(3L)))
+                .thenThrow(new DataIntegrityViolationException("transient unique conflict"));
+        org.mockito.Mockito.doNothing()
+                .doThrow(new BusinessException(ErrorCode.CONCURRENT_MODIFICATION, "单据已被 李四 签出编辑"))
+                .when(editLockService).ensureWritable(9L, 7L);
+
+        assertThatThrownBy(() -> service.update(9L, request(), 3L, 7L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("签出编辑");
+        verify(editLockService, times(2)).ensureWritable(9L, 7L);
+        verify(store, times(1)).update(eq(9L), any(), eq(3L));
+    }
+
+    @Test
+    void delete_blocksWhenOthersHoldEditLockAndDoesNotNotifyCollab() {
+        CollabStructureNotifier notifier = org.mockito.Mockito.mock(CollabStructureNotifier.class);
+        service.setCollabStructureNotifier(notifier);
+        try {
+            var auth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                    com.leo.erp.security.support.SecurityPrincipal.authenticated(7L, "alice", 0L),
+                    "n/a",
+                    List.of());
+            org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(auth);
+            doThrow(new BusinessException(ErrorCode.CONCURRENT_MODIFICATION, "单据已被 李四 签出编辑"))
+                    .when(editLockService).ensureWritable(9L, 7L);
+
+            assertThatThrownBy(() -> service.delete(9L))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("签出编辑");
+            verify(editLockService).ensureWritable(9L, 7L);
+            verify(store, times(0)).delete(any());
+            verify(notifier, times(0)).notifyChanged(any(), any(), any());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
 }

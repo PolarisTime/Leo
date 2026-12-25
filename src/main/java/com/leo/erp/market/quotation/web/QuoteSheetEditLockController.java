@@ -9,6 +9,7 @@ import com.leo.erp.market.quotation.web.dto.QuoteSheetEditLockResponse;
 import com.leo.erp.security.permission.PermissionCodes;
 import com.leo.erp.security.permission.RequirePermission;
 import com.leo.erp.security.support.SecurityPrincipal;
+import com.leo.erp.system.operationlog.support.SkipOperationLog;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -41,6 +42,7 @@ public class QuoteSheetEditLockController {
                     显式强制接管(force=true)时, 即使他人锁未过期也可接管, 服务端会记录操作日志。
                     签出/续约使用数据库行级排他锁, 多副本部署下同样正确。""")
     @PostMapping
+    @SkipOperationLog(reason = "编辑锁签出/续约心跳高频触发，不写入操作日志；强制接管由服务层记录技术日志")
     @RequirePermission(PermissionCodes.QUOTE_SHEETS_UPDATE)
     public QuoteSheetEditLockResponse acquire(
             @AuthenticationPrincipal SecurityPrincipal principal,
@@ -62,6 +64,7 @@ public class QuoteSheetEditLockController {
     @Operation(summary = "释放编辑锁", description = "本人释放返回 204; 非本人返回 409")
     @DeleteMapping
     @NoContent
+    @SkipOperationLog(reason = "编辑锁释放属会话级控制，不写入操作日志")
     @RequirePermission(PermissionCodes.QUOTE_SHEETS_UPDATE)
     public ResponseEntity<Void> release(@AuthenticationPrincipal SecurityPrincipal principal,
                                         @PathVariable @SnowflakeId Long id) {

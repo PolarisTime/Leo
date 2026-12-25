@@ -849,12 +849,18 @@ public class QuoteSheetStore {
                 }
             }
         }
-        Map<Long, String> names = new HashMap<>();
+        if (supplierIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, SupplierQuery.SupplierSnapshot> snapshots = supplierQuery.findActiveNormalByIds(supplierIds);
+        Map<Long, String> names = new HashMap<>(supplierIds.size());
         for (Long supplierId : supplierIds) {
-            names.put(supplierId, supplierQuery.findActiveNormalById(supplierId)
-                    .orElseThrow(() -> new BusinessException(ErrorCode.VALIDATION_ERROR,
-                            "供应商不存在或已停用: " + supplierId))
-                    .displayName());
+            SupplierQuery.SupplierSnapshot snapshot = snapshots == null ? null : snapshots.get(supplierId);
+            if (snapshot == null) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "供应商不存在或已停用: " + supplierId);
+            }
+            names.put(supplierId, snapshot.displayName());
         }
         return names;
     }

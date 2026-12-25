@@ -8,6 +8,8 @@ import com.leo.erp.master.material.web.dto.MaterialImportPreviewResponse;
 import com.leo.erp.master.material.web.dto.MaterialImportResultResponse;
 import com.leo.erp.security.permission.PermissionCodes;
 import com.leo.erp.security.permission.RequirePermission;
+import com.leo.erp.system.operationlog.support.OperationLoggable;
+import com.leo.erp.system.operationlog.support.SkipOperationLog;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.MediaType;
@@ -53,6 +55,7 @@ public class MaterialImportController {
      */
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "导入商品资料（同步命令，200 + 导入结果）")
+    @OperationLoggable(moduleName = "商品资料导入", actionType = "导入")
     @RequirePermission(PermissionCodes.MATERIAL_IMPORTS_IMPORT)
     public ResponseEntity<MaterialImportResultResponse> create(@RequestParam("file") MultipartFile file,
                                                                @RequestParam(required = false) String format)
@@ -66,6 +69,7 @@ public class MaterialImportController {
      */
     @PostMapping(value = "/previews", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "预览商品资料导入（dry-run，不落库，200 + 预览结果）")
+    @SkipOperationLog(reason = "商品资料导入预览为 dry-run 只读操作，不落库")
     @RequirePermission(PermissionCodes.MATERIAL_IMPORTS_PREVIEW)
     public ResponseEntity<MaterialImportPreviewResponse> preview(@RequestParam("file") MultipartFile file,
                                                                  @RequestParam(required = false) String format)

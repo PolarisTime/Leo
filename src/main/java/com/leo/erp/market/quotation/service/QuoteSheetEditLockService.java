@@ -1,13 +1,20 @@
 package com.leo.erp.market.quotation.service;
 
+import com.leo.erp.common.api.ApiVersion;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
 import com.leo.erp.common.support.SnowflakeIdGenerator;
+import com.leo.erp.common.support.StatusConstants;
+import com.leo.erp.market.quotation.domain.entity.QuoteSheet;
 import com.leo.erp.market.quotation.domain.entity.QuoteSheetEditLock;
 import com.leo.erp.market.quotation.repository.QuoteSheetEditLockRepository;
 import com.leo.erp.market.quotation.repository.QuoteSheetRepository;
 import com.leo.erp.market.quotation.web.dto.QuoteSheetEditLockResponse;
+import com.leo.erp.system.operationlog.api.OperationLogCommand;
+import com.leo.erp.system.operationlog.api.OperationLogRecorder;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,20 +37,36 @@ public class QuoteSheetEditLockService {
     public static final long DEFAULT_TTL_SECONDS = 120;
 
     private static final Duration DEFAULT_TTL = Duration.ofSeconds(DEFAULT_TTL_SECONDS);
+    private static final String MODULE_NAME = "报单比价";
+    private static final String MODULE_KEY = "quote-sheet";
+    private static final String ACTION_FORCE_TAKEOVER = "强制接管编辑锁";
 
     private final QuoteSheetEditLockRepository repository;
     private final QuoteSheetRepository sheetRepository;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
     private final Clock clock;
+    private final OperationLogRecorder operationLogRecorder;
 
+    @Autowired
     public QuoteSheetEditLockService(QuoteSheetEditLockRepository repository,
                                      QuoteSheetRepository sheetRepository,
                                      SnowflakeIdGenerator snowflakeIdGenerator,
-                                     Clock clock) {
+                                     Clock clock,
+                                     ObjectProvider<OperationLogRecorder> operationLogRecorderProvider) {
+        this(repository, sheetRepository, snowflakeIdGenerator, clock,
+                operationLogRecorderProvider == null ? null : operationLogRecorderProvider.getIfAvailable());
+    }
+
+    QuoteSheetEditLockService(QuoteSheetEditLockRepository repository,
+                              QuoteSheetRepository sheetRepository,
+                              SnowflakeIdGenerator snowflakeIdGenerator,
+                              Clock clock,
+                              OperationLogRecorder operationLogRecorder) {
         this.repository = repository;
         this.sheetRepository = sheetRepository;
         this.snowflakeIdGenerator = snowflakeIdGenerator;
         this.clock = clock;
+        this.operationLogRecorder = operationLogRecorder;
     }
 
     /**
@@ -67,9 +90,12 @@ public class QuoteSheetEditLockService {
     @Transactional
     public QuoteSheetEditLockResponse acquire(Long sheetId, Long ownerId, String ownerName, boolean force) {
         // 先锁父单据行: 对尚不存在的锁行做 FOR UPDATE 不会加锁, 只有锁住父行才能让并发首插串行。
-        lockActiveSheet(sheetId);
+        QuoteSheet sheet = lockActiveSheet(sheetId);
         LocalDateTime now = LocalDateTime.now(clock);
         QuoteSheetEditLock lock = repository.findBySheetIdForUpdate(sheetId).orElse(null);
+        boolean forcedTakeover = false;
+        Long previousOwnerId = null;
+        String previousOwnerName = null;
         if (lock == null) {
             lock = new QuoteSheetEditLock();
             lock.setId(snowflakeIdGenerator.nextId());
@@ -79,15 +105,22 @@ public class QuoteSheetEditLockService {
                 throw new BusinessException(ErrorCode.CONCURRENT_MODIFICATION,
                         "单据已被 " + lock.getOwnerName() + " 签出编辑");
             }
+            forcedTakeover = true;
+            previousOwnerId = lock.getOwnerId();
+            previousOwnerName = lock.getOwnerName();
             log.info("报价单编辑锁强制接管: sheetId={} previousOwnerId={} previousOwner={} newOwnerId={} newOwner={}",
-                    sheetId, lock.getOwnerId(), lock.getOwnerName(), ownerId, ownerName);
+                    sheetId, previousOwnerId, previousOwnerName, ownerId, ownerName);
         }
         lock.setOwnerId(ownerId);
         lock.setOwnerName(ownerName);
         lock.setAcquiredAt(now);
         lock.setExpiresAt(now.plus(DEFAULT_TTL));
         try {
-            return toResponse(repository.saveAndFlush(lock), ownerId);
+            QuoteSheetEditLockResponse response = toResponse(repository.saveAndFlush(lock), ownerId);
+            if (forcedTakeover) {
+                recordForcedTakeoverAudit(sheet, sheetId, previousOwnerId, previousOwnerName, ownerId, ownerName);
+            }
+            return response;
         } catch (DataIntegrityViolationException ex) {
             // 并发首插兜底: 唯一约束 uk_quote_sheet_edit_lock_sheet 冲突后当前事务已被标记回滚,
             // 在同一事务内重查会再次失败, 因此直接抛出业务 409, 由调用方稍后重试。
@@ -134,6 +167,52 @@ public class QuoteSheetEditLockService {
                 });
     }
 
+    private void recordForcedTakeoverAudit(QuoteSheet sheet,
+                                           Long sheetId,
+                                           Long previousOwnerId,
+                                           String previousOwnerName,
+                                           Long newOwnerId,
+                                           String newOwnerName) {
+        if (operationLogRecorder == null) {
+            return;
+        }
+        String businessNo = resolveBusinessNo(sheet, sheetId);
+        String remark = "强制接管编辑锁: 原持有人=" + previousOwnerName + "(" + previousOwnerId
+                + "), 接管人=" + newOwnerName + "(" + newOwnerId + ")";
+        try {
+            operationLogRecorder.record(new OperationLogCommand(
+                    MODULE_NAME,
+                    ACTION_FORCE_TAKEOVER,
+                    businessNo,
+                    "POST",
+                    ApiVersion.PREFIX + "/quote-sheets/" + sheetId + "/edit-locks?force=true",
+                    null,
+                    StatusConstants.SUCCESS,
+                    remark,
+                    sheetId,
+                    MODULE_KEY,
+                    newOwnerId,
+                    newOwnerName,
+                    newOwnerName
+            ));
+        } catch (RuntimeException ex) {
+            // 审计日志写入失败只记告警，不影响已完成落库的编辑锁强制接管
+            log.warn("报价单编辑锁强制接管审计日志写入失败: sheetId={}", sheetId, ex);
+        }
+    }
+
+    private String resolveBusinessNo(QuoteSheet sheet, Long sheetId) {
+        if (sheet != null) {
+            if (sheet.getName() != null && !sheet.getName().isBlank()) {
+                return sheet.getName().trim();
+            }
+            if (sheet.getSheetNo() != null && !sheet.getSheetNo().isBlank()) {
+                return sheet.getSheetNo().trim();
+            }
+        }
+        return String.valueOf(sheetId);
+    }
+
     private QuoteSheetEditLockResponse toResponse(QuoteSheetEditLock lock, Long requesterId) {
         return new QuoteSheetEditLockResponse(
                 lock.getSheetId(),
@@ -153,9 +232,8 @@ public class QuoteSheetEditLockService {
     }
 
     /** 加父单据行级排他锁, 串行化同一单据的签出首插。 */
-    private void lockActiveSheet(Long sheetId) {
-        if (sheetRepository.findActiveForUpdate(sheetId).isEmpty()) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "报价单不存在");
-        }
+    private QuoteSheet lockActiveSheet(Long sheetId) {
+        return sheetRepository.findActiveForUpdate(sheetId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "报价单不存在"));
     }
 }

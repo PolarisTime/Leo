@@ -19,6 +19,7 @@ import com.leo.erp.market.quotation.web.dto.QuoteSheetResponse;
 import com.leo.erp.security.permission.PermissionCodes;
 import com.leo.erp.security.permission.RequirePermission;
 import com.leo.erp.security.support.SecurityPrincipal;
+import com.leo.erp.system.operationlog.support.OperationLoggable;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -79,6 +80,7 @@ public class QuoteSheetController {
     @Operation(summary = "创建报价单")
     @PostMapping
     @Created
+    @OperationLoggable(moduleName = "报单比价", actionType = "新增", businessNoFields = {"name"})
     @RequirePermission(PermissionCodes.QUOTE_SHEETS_CREATE)
     public ResponseEntity<QuoteSheetResponse> create(@Valid @RequestBody QuoteSheetRequest request) {
         return ResponseSupport.created("/quote-sheets", quoteSheetService.create(request));
@@ -88,6 +90,7 @@ public class QuoteSheetController {
             description = "未携带 brands/items 时仅更新表头; 携带时按整体替换处理(向后兼容)。"
                     + "写操作要求资源版本前置条件头 " + VERSION_HEADER + "; 缺少版本返回 428, 版本不匹配返回 412; 响应头回传最新版本。")
     @PutMapping("/{id}")
+    @OperationLoggable(moduleName = "报单比价", actionType = "编辑", businessNoFields = {"name"}, recordIdField = "id")
     @RequirePermission(PermissionCodes.QUOTE_SHEETS_UPDATE)
     public ResponseEntity<QuoteSheetResponse> update(
             @AuthenticationPrincipal SecurityPrincipal principal,
@@ -107,6 +110,7 @@ public class QuoteSheetController {
                     + "不属于该单据或重复的 id 返回 422。顺序未变化时不写库、不推进版本(PUT 幂等)。"
                     + "要求 " + VERSION_HEADER + "; 缺少版本返回 428, 版本不匹配返回 412; 响应头回传最新版本。")
     @PutMapping("/{id}/item-order")
+    @OperationLoggable(moduleName = "报单比价", actionType = "调整行序", recordIdField = "id")
     @RequirePermission(PermissionCodes.QUOTE_SHEETS_UPDATE)
     public ResponseEntity<QuoteSheetResponse> reorderItems(
             @AuthenticationPrincipal SecurityPrincipal principal,
@@ -123,6 +127,7 @@ public class QuoteSheetController {
     @Operation(summary = "删除报价单")
     @DeleteMapping("/{id}")
     @NoContent
+    @OperationLoggable(moduleName = "报单比价", actionType = "删除", recordIdField = "id")
     @RequirePermission(PermissionCodes.QUOTE_SHEETS_DELETE)
     public ResponseEntity<Void> delete(@PathVariable @SnowflakeId Long id) {
         quoteSheetService.delete(id);
@@ -133,6 +138,7 @@ public class QuoteSheetController {
             description = "要求 " + VERSION_HEADER + "; 缺少版本返回 428, 版本不匹配返回 412; 响应头回传单据最新版本。")
     @PostMapping("/{id}/items")
     @Created
+    @OperationLoggable(moduleName = "报单比价", actionType = "新增商品行", recordIdField = "id")
     @RequirePermission(PermissionCodes.QUOTE_SHEETS_UPDATE)
     public ResponseEntity<QuoteSheetResponse.ItemResponse> addItem(
             @AuthenticationPrincipal SecurityPrincipal principal,
@@ -154,6 +160,7 @@ public class QuoteSheetController {
     @Operation(summary = "整行替换商品行",
             description = "要求 " + VERSION_HEADER + "; 缺少版本返回 428, 版本不匹配返回 412; 响应头回传单据最新版本。")
     @PutMapping("/{id}/items/{itemId}")
+    @OperationLoggable(moduleName = "报单比价", actionType = "编辑商品行", recordIdField = "id")
     @RequirePermission(PermissionCodes.QUOTE_SHEETS_UPDATE)
     public ResponseEntity<QuoteSheetResponse.ItemResponse> updateItem(
             @AuthenticationPrincipal SecurityPrincipal principal,
@@ -172,6 +179,7 @@ public class QuoteSheetController {
             description = "要求 " + VERSION_HEADER + "; 缺少版本返回 428, 版本不匹配返回 412; 响应头回传单据最新版本。")
     @DeleteMapping("/{id}/items/{itemId}")
     @NoContent
+    @OperationLoggable(moduleName = "报单比价", actionType = "删除商品行", recordIdField = "id")
     @RequirePermission(PermissionCodes.QUOTE_SHEETS_UPDATE)
     public ResponseEntity<Void> deleteItem(
             @AuthenticationPrincipal SecurityPrincipal principal,
