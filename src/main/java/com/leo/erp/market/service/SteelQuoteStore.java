@@ -55,7 +55,15 @@ public class SteelQuoteStore {
 
     /** 事务内完成文章与全部明细行入库, 返回文章实体。 */
     public SteelArticle persistArticle(String articleUrl, String articleHtml, String market) {
-        MysteelArticleParser.TitleInfo title = MysteelArticleParser.parseTitle(articleHtml, articleUrl);
+        return persistArticle(articleUrl, articleHtml, market, null);
+    }
+
+    /** 事务内完成文章与全部明细行入库, 支持透传列表页辅助元数据(标题/机器发布时间)。 */
+    public SteelArticle persistArticle(String articleUrl,
+                                       String articleHtml,
+                                       String market,
+                                       MysteelArticleParser.TitleHint titleHint) {
+        MysteelArticleParser.TitleInfo title = MysteelArticleParser.parseTitle(articleHtml, articleUrl, titleHint);
         List<SteelQuoteRow> rows = MysteelArticleParser.decryptRows(articleHtml);
         if (rows.isEmpty()) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "解密后未解析到任何价格行");

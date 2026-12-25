@@ -46,7 +46,7 @@ class SteelQuoteSyncServiceTest {
     @Test
     void sync_fetchesAndImportsNewArticle() {
         SteelQuoteSyncService service = service();
-        when(mysteelClient.findLatestArticleUrl(DATE)).thenReturn(Optional.of(ARTICLE_URL));
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of(entry(ARTICLE_URL)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.empty());
         when(mysteelClient.fetchArticle(ARTICLE_URL)).thenReturn("<html>行情</html>");
         SteelArticle stored = article();
@@ -66,7 +66,7 @@ class SteelQuoteSyncServiceTest {
     @Test
     void sync_isIdempotentForKnownArticle() {
         SteelQuoteSyncService service = service();
-        when(mysteelClient.findLatestArticleUrl(DATE)).thenReturn(Optional.of(ARTICLE_URL));
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of(entry(ARTICLE_URL)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.of(article()));
 
         SteelQuoteSyncService.SyncResult result = service.sync(DATE);
@@ -79,7 +79,7 @@ class SteelQuoteSyncServiceTest {
     @Test
     void sync_rejectsMissingArticle() {
         SteelQuoteSyncService service = service();
-        when(mysteelClient.findLatestArticleUrl(DATE)).thenReturn(Optional.empty());
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of());
 
         // 该日无行情文章属于「休市/未发布」而不是故障：单独抛 QuoteNotPublishedException，
         // 供补数记为跳过；对外仍是业务异常(4220)，HTTP 契约不变。
@@ -91,7 +91,7 @@ class SteelQuoteSyncServiceTest {
     @Test
     void sync_reportsLoginRequiredPageAsBusinessError() {
         SteelQuoteSyncService service = service();
-        when(mysteelClient.findLatestArticleUrl(DATE)).thenReturn(Optional.of(ARTICLE_URL));
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of(entry(ARTICLE_URL)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.empty());
         when(mysteelClient.fetchArticle(ARTICLE_URL)).thenReturn("""
                 <table id="marketTable" class="table">
@@ -115,7 +115,7 @@ class SteelQuoteSyncServiceTest {
     @Test
     void sync_rejectsRiskControlPage() {
         SteelQuoteSyncService service = service();
-        when(mysteelClient.findLatestArticleUrl(DATE)).thenReturn(Optional.of(ARTICLE_URL));
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of(entry(ARTICLE_URL)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.empty());
         when(mysteelClient.fetchArticle(ARTICLE_URL)).thenReturn("请完成安全验证");
 
@@ -128,7 +128,7 @@ class SteelQuoteSyncServiceTest {
     @Test
     void syncAll_withPeriods_onlyImportsRequestedPeriods() {
         SteelQuoteSyncService service = service();
-        when(mysteelClient.findArticleUrls(DATE)).thenReturn(List.of(ARTICLE_URL, MORNING_URL));
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of(entry(ARTICLE_URL), entry(MORNING_URL)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.empty());
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(MORNING_URL)).thenReturn(Optional.empty());
         when(mysteelClient.fetchArticle(ARTICLE_URL)).thenReturn(articleHtml("15:40"));
@@ -145,7 +145,7 @@ class SteelQuoteSyncServiceTest {
     @Test
     void syncAll_withPeriods_importsEveryRequestedPeriod() {
         SteelQuoteSyncService service = service();
-        when(mysteelClient.findArticleUrls(DATE)).thenReturn(List.of(ARTICLE_URL, MORNING_URL));
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of(entry(ARTICLE_URL), entry(MORNING_URL)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.empty());
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(MORNING_URL)).thenReturn(Optional.empty());
         when(mysteelClient.fetchArticle(ARTICLE_URL)).thenReturn(articleHtml("15:40"));
@@ -164,7 +164,7 @@ class SteelQuoteSyncServiceTest {
     @Test
     void syncAll_withPeriods_throwsWhenNoArticleMatches() {
         SteelQuoteSyncService service = service();
-        when(mysteelClient.findArticleUrls(DATE)).thenReturn(List.of(MORNING_URL));
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of(entry(MORNING_URL)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(MORNING_URL)).thenReturn(Optional.empty());
         when(mysteelClient.fetchArticle(MORNING_URL)).thenReturn(articleHtml("10:30"));
 
@@ -179,7 +179,7 @@ class SteelQuoteSyncServiceTest {
         SteelQuoteSyncService service = service();
         SteelArticle morning = article();
         morning.setPeriod("上午");
-        when(mysteelClient.findArticleUrls(DATE)).thenReturn(List.of(ARTICLE_URL));
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of(entry(ARTICLE_URL)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.of(morning));
 
         assertThatThrownBy(() -> service.syncAll(DATE, List.of("下午")))
@@ -195,7 +195,7 @@ class SteelQuoteSyncServiceTest {
         assertThatThrownBy(() -> service.syncAll(DATE, List.of("晚上")))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("未知时段");
-        verify(mysteelClient, never()).findArticleUrls(any(LocalDate.class));
+        verify(mysteelClient, never()).findArticles(any(LocalDate.class));
     }
 
     @Test
@@ -204,8 +204,8 @@ class SteelQuoteSyncServiceTest {
         // 周六: 没有发布行情 -> 跳过; 周日(调休补班): 有行情 -> 成功。
         LocalDate saturday = LocalDate.of(2026, 9, 19);
         LocalDate sunday = LocalDate.of(2026, 9, 20);
-        when(mysteelClient.findArticleUrls(saturday)).thenReturn(List.of());
-        when(mysteelClient.findArticleUrls(sunday)).thenReturn(List.of(ARTICLE_URL));
+        when(mysteelClient.findArticles(saturday)).thenReturn(List.of());
+        when(mysteelClient.findArticles(sunday)).thenReturn(List.of(entry(ARTICLE_URL)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.empty());
         when(mysteelClient.fetchArticle(ARTICLE_URL)).thenReturn(articleHtml("15:40"));
         when(steelQuoteStore.persistArticle(eq(ARTICLE_URL), anyString(), eq("杭州"))).thenReturn(article());
@@ -223,19 +223,19 @@ class SteelQuoteSyncServiceTest {
     void backfill_不再盲跳周末() {
         SteelQuoteSyncService service = service();
         LocalDate saturday = LocalDate.of(2026, 9, 19);
-        when(mysteelClient.findArticleUrls(saturday)).thenReturn(List.of());
+        when(mysteelClient.findArticles(saturday)).thenReturn(List.of());
 
         service.backfill(saturday, saturday);
 
         // 周末照常发起查询: 是否入库由站点发布情况决定, 而不是由本地星期规则丢弃。
-        verify(mysteelClient).findArticleUrls(saturday);
+        verify(mysteelClient).findArticles(saturday);
     }
 
     @Test
     void backfill_真失败仍进失败清单() {
         SteelQuoteSyncService service = service();
         LocalDate day = LocalDate.of(2026, 9, 9);
-        when(mysteelClient.findArticleUrls(day))
+        when(mysteelClient.findArticles(day))
                 .thenThrow(new BusinessException(com.leo.erp.common.error.ErrorCode.BUSINESS_ERROR, "HTTP 500"));
 
         SteelQuoteSyncService.BackfillResult result = service.backfill(day, day);
@@ -253,7 +253,7 @@ class SteelQuoteSyncServiceTest {
     @Test
     void 该日站点未发布时记为休市日() {
         SteelQuoteSyncService service = service();
-        when(mysteelClient.findArticleUrls(DATE)).thenReturn(List.of());
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of());
 
         assertThatThrownBy(() -> service.syncAll(DATE))
                 .isInstanceOf(QuoteNotPublishedException.class);
@@ -266,7 +266,7 @@ class SteelQuoteSyncServiceTest {
     @Test
     void 抓到行情后撤销该日的休市标记() {
         SteelQuoteSyncService service = service();
-        when(mysteelClient.findLatestArticleUrl(DATE)).thenReturn(Optional.of(ARTICLE_URL));
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of(entry(ARTICLE_URL)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.empty());
         when(mysteelClient.fetchArticle(ARTICLE_URL)).thenReturn("<html>行情</html>");
         when(steelQuoteStore.persistArticle(ARTICLE_URL, "<html>行情</html>", "杭州")).thenReturn(article());
@@ -282,7 +282,7 @@ class SteelQuoteSyncServiceTest {
     void syncAll_isolatesSingleMalformedArticleAndSyncsRemainingArticles() {
         SteelQuoteSyncService service = service();
         String malformedUrl = "https://jiancai.mysteel.com/m/26090911/BAD.html";
-        when(mysteelClient.findArticleUrls(DATE)).thenReturn(List.of(malformedUrl, ARTICLE_URL));
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of(entry(malformedUrl), entry(ARTICLE_URL)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(malformedUrl)).thenReturn(Optional.empty());
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.empty());
         when(mysteelClient.fetchArticle(malformedUrl)).thenReturn("<html><h1>异常标题无时间</h1></html>");
@@ -300,7 +300,7 @@ class SteelQuoteSyncServiceTest {
     void syncAll_withoutPeriods_isolatesPersistParseFailure() {
         SteelQuoteSyncService service = service();
         String malformedUrl = "https://jiancai.mysteel.com/m/26090911/BAD.html";
-        when(mysteelClient.findArticleUrls(DATE)).thenReturn(List.of(malformedUrl, ARTICLE_URL));
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of(entry(malformedUrl), entry(ARTICLE_URL)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(malformedUrl)).thenReturn(Optional.empty());
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.empty());
         when(mysteelClient.fetchArticle(malformedUrl)).thenReturn("<html><h1>异常标题无时间</h1></html>");
@@ -340,12 +340,15 @@ class SteelQuoteSyncServiceTest {
         morningArticle.setTitle("2026年12月18日杭州市场建筑钢材价格行情");
         morningArticle.setPeriod("上午");
 
-        when(mysteelClient.findArticleUrls(dec18)).thenReturn(List.of(noonUrl, morningUrl));
+        MysteelClient.ArticleEntry morningEntry = new MysteelClient.ArticleEntry(
+                morningUrl, "12月18日杭州市场建筑钢材价格行情", java.time.LocalDateTime.of(2026, 12, 18, 9, 40));
+        when(mysteelClient.findArticles(dec18)).thenReturn(List.of(entry(noonUrl), morningEntry));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(noonUrl)).thenReturn(Optional.empty());
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(morningUrl)).thenReturn(Optional.empty());
         when(mysteelClient.fetchArticle(noonUrl)).thenReturn(noonHtml);
         when(mysteelClient.fetchArticle(morningUrl)).thenReturn(morningHtml);
-        when(steelQuoteStore.persistArticle(morningUrl, morningHtml, "杭州")).thenReturn(morningArticle);
+        when(steelQuoteStore.persistArticle(eq(morningUrl), eq(morningHtml), eq("杭州"), any()))
+                .thenReturn(morningArticle);
 
         List<SteelQuoteSyncService.SyncResult> results = service.syncAll(dec18, List.of("上午"));
 
@@ -357,10 +360,35 @@ class SteelQuoteSyncServiceTest {
     }
 
     @Test
+    void syncByUrl_normalizesUrlAndImportsSingleArticle() {
+        SteelQuoteSyncService service = service();
+        String rawUrl = "http://jiancai.mysteel.com/m/26090915/X.html?from=wechat#top";
+        when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.empty());
+        when(mysteelClient.fetchArticle(ARTICLE_URL)).thenReturn(articleHtml("15:40"));
+        when(steelQuoteStore.persistArticle(ARTICLE_URL, articleHtml("15:40"), "杭州")).thenReturn(article());
+
+        SteelQuoteSyncService.SyncResult result = service.syncByUrl(rawUrl);
+
+        assertThat(result.created()).isTrue();
+        assertThat(result.articleUrl()).isEqualTo(ARTICLE_URL);
+        verify(mysteelClient).fetchArticle(ARTICLE_URL);
+    }
+
+    @Test
+    void syncByUrl_rejectsNonMysteelUrlBeforeFetching() {
+        SteelQuoteSyncService service = service();
+
+        assertThatThrownBy(() -> service.syncByUrl("http://127.0.0.1:8080/internal.html"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("mysteel.com");
+        verify(mysteelClient, never()).fetchArticle(anyString());
+    }
+
+    @Test
     void syncAll_whenAllArticlesUnparseable_throwsBusinessExceptionWithRawTitle() {
         SteelQuoteSyncService service = service();
         String malformedUrl = "https://jiancai.mysteel.com/m/26090911/BAD.html";
-        when(mysteelClient.findArticleUrls(DATE)).thenReturn(List.of(malformedUrl));
+        when(mysteelClient.findArticles(DATE)).thenReturn(List.of(entry(malformedUrl)));
         when(articleRepository.findByArticleUrlAndDeletedFlagFalse(malformedUrl)).thenReturn(Optional.empty());
         when(mysteelClient.fetchArticle(malformedUrl)).thenReturn("<html><h1>特殊行情简报</h1></html>");
 
@@ -368,6 +396,10 @@ class SteelQuoteSyncServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("无法从行情文章解析发布时段")
                 .hasMessageContaining("特殊行情简报");
+    }
+
+    private static MysteelClient.ArticleEntry entry(String url) {
+        return new MysteelClient.ArticleEntry(url, "", null);
     }
 
     private SteelQuoteSyncService service() {

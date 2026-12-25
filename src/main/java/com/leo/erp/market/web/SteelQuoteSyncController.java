@@ -65,7 +65,7 @@ public class SteelQuoteSyncController {
         return PageResponse.from(page);
     }
 
-    @Operation(summary = "手动同步行情", description = "抓取指定日期(默认今天)的行情文章并解密入库; 可传 periods(上午/中午/下午)只同步所选时段, 缺省同步当天全部时段; 重复同步同一文章幂等")
+    @Operation(summary = "手动同步行情", description = "抓取指定日期(默认今天)的行情文章并解密入库; 可传 periods(上午/中午/下午)只同步所选时段, 缺省同步当天全部时段; 也可直接传 Mysteel articleUrl 导入单篇文章; 重复同步同一文章幂等")
     @ApiResponse(responseCode = "202", description = "同步完成")
     @PostMapping
     @ResponseStatus(HttpStatus.ACCEPTED)
@@ -73,6 +73,17 @@ public class SteelQuoteSyncController {
     @RequirePermission(PermissionCodes.STEEL_QUOTE_SYNCS_SYNC)
     public ResponseEntity<SteelQuoteSyncResponse> create(@Valid @RequestBody(required = false)
                                                          SteelQuoteSyncRequest request) {
+        String articleUrl = request != null ? request.articleUrl() : null;
+        if (articleUrl != null && !articleUrl.isBlank()) {
+            if ("STEELX".equalsIgnoreCase(request.source())) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "按链接导入仅支持我的钢铁网(MYSTEEL)数据源");
+            }
+            SyncResult result = steelQuoteSyncService.syncByUrl(articleUrl);
+            return ResponseEntity.accepted().body(new SteelQuoteSyncResponse(
+                    result.articleId(), result.articleUrl(), result.articleDate(),
+                    result.articleTime(), result.period(), java.util.List.of(result.period()),
+                    result.rowCount(), result.created()));
+        }
         LocalDate date = request != null && request.date() != null ? request.date() : LocalDate.now(zone);
         if (date.isAfter(LocalDate.now(zone))) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "不能同步未来日期的行情");

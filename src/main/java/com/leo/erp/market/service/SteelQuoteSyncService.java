@@ -57,9 +57,15 @@ public class SteelQuoteSyncService {
     /** 同步指定日期最新行情文章; 文章已入库时直接返回既有结果(幂等)。 */
     public SyncResult sync(LocalDate date) {
         rateLimiter.acquire();
-        String articleUrl = mysteelClient.findLatestArticleUrl(date)
+        MysteelClient.ArticleEntry article = mysteelClient.findArticles(date).stream().findFirst()
                 .orElseThrow(() -> recordAndNotPublished(date, Set.of()));
-        return syncArticle(articleUrl, Set.of());
+        return syncArticle(article, Set.of());
+    }
+
+    /** 按指定 Mysteel 文章链接直接导入单篇行情; 同一规范化 URL 已入库时幂等返回。 */
+    public SyncResult syncByUrl(String articleUrl) {
+        String normalizedUrl = MysteelClient.validateArticleUrl(articleUrl);
+        return syncArticle(new MysteelClient.ArticleEntry(normalizedUrl, "", null), Set.of());
     }
 
     /** 同步指定日期当天所有行情文章(覆盖上午/中午/下午), 返回各文章结果。 */
@@ -71,29 +77,29 @@ public class SteelQuoteSyncService {
      * 同步指定日期当天行情文章, 可按时段过滤(上午/中午/下午), 返回命中文章结果。
      * <p>
      * {@code periods} 为空表示全部时段; 非空时仅入库命中时段的文章, 其余跳过。
-     * 时段由文章标题时间推导, 需抓取文章后才能判定。
+     * 时段由文章标题/发布时间元数据推导, 需抓取文章后才能判定。
      *
      * @throws QuoteNotPublishedException 当日站点未发布行情文章(休市/节假日)
      * @throws BusinessException          所选时段均无对应文章
      */
     public List<SyncResult> syncAll(LocalDate date, Collection<String> periods) {
         Set<String> requestedPeriods = normalizePeriods(periods);
-        List<String> articleUrls = mysteelClient.findArticleUrls(date);
-        if (articleUrls.isEmpty()) {
+        List<MysteelClient.ArticleEntry> articles = mysteelClient.findArticles(date);
+        if (articles.isEmpty()) {
             throw recordAndNotPublished(date, requestedPeriods);
         }
-        List<SyncResult> results = new ArrayList<>(articleUrls.size());
+        List<SyncResult> results = new ArrayList<>(articles.size());
         BusinessException lastParseFailure = null;
-        for (String articleUrl : articleUrls) {
+        for (MysteelClient.ArticleEntry entry : articles) {
             try {
-                SyncResult result = syncArticle(articleUrl, requestedPeriods);
+                SyncResult result = syncArticle(entry, requestedPeriods);
                 if (result != null) {
                     results.add(result);
                 }
             } catch (ArticleParseException ex) {
                 lastParseFailure = ex;
                 log.warn("单篇行情文章解析失败，跳过并继续同步其余文章: date={}, url={}, reason={}",
-                        date, articleUrl, ex.getMessage());
+                        date, entry.url(), ex.getMessage());
             }
         }
         if (results.isEmpty()) {
@@ -172,7 +178,8 @@ public class SteelQuoteSyncService {
                                  int totalRows, List<LocalDate> skippedDates, List<BackfillFailure> failures) {
     }
 
-    private SyncResult syncArticle(String articleUrl, Set<String> requestedPeriods) {
+    private SyncResult syncArticle(MysteelClient.ArticleEntry entry, Set<String> requestedPeriods) {
+        String articleUrl = entry.url();
         Optional<SteelArticle> existing = articleRepository.findByArticleUrlAndDeletedFlagFalse(articleUrl);
         if (existing.isPresent()) {
             SteelArticle article = existing.get();
@@ -192,13 +199,16 @@ public class SteelQuoteSyncService {
                             + "请配置有效的 Mysteel 登录 Cookie（LEO_MARKET_STEEL_QUOTE_COOKIE）后重试，"
                             + "或改用 SteelX 行情源");
         }
+        MysteelArticleParser.TitleHint titleHint = entry.toTitleHint();
         if (!requestedPeriods.isEmpty()
-                && !matchesPeriod(resolvePeriod(articleHtml, articleUrl).label(), requestedPeriods)) {
+                && !matchesPeriod(resolvePeriod(articleHtml, articleUrl, titleHint).label(), requestedPeriods)) {
             return null;
         }
         SteelArticle article;
         try {
-            article = steelQuoteStore.persistArticle(articleUrl, articleHtml, properties.getMarket());
+            article = titleHint == null
+                    ? steelQuoteStore.persistArticle(articleUrl, articleHtml, properties.getMarket())
+                    : steelQuoteStore.persistArticle(articleUrl, articleHtml, properties.getMarket(), titleHint);
         } catch (IllegalStateException ex) {
             throw new ArticleParseException(ex.getMessage());
         } catch (BusinessException ex) {
@@ -218,9 +228,12 @@ public class SteelQuoteSyncService {
         return requestedPeriods.isEmpty() || requestedPeriods.contains(period);
     }
 
-    private TradingPeriod resolvePeriod(String articleHtml, String articleUrl) {
+    private TradingPeriod resolvePeriod(String articleHtml,
+                                        String articleUrl,
+                                        MysteelArticleParser.TitleHint titleHint) {
         try {
-            MysteelArticleParser.TitleInfo title = MysteelArticleParser.parseTitle(articleHtml, articleUrl);
+            MysteelArticleParser.TitleInfo title =
+                    MysteelArticleParser.parseTitle(articleHtml, articleUrl, titleHint);
             return TradingPeriod.fromHhmm(title.hhmm());
         } catch (RuntimeException ex) {
             String detail = ex.getMessage();

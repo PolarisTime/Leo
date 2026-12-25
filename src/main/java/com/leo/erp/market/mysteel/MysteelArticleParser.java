@@ -2,6 +2,7 @@ package com.leo.erp.market.mysteel;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -10,7 +11,8 @@ import java.util.regex.Pattern;
 
 /**
  * Mysteel 行情文章 HTML 解析: 标题时间、加密参数(k/m)、行情表格行。
- * 正则口径与既有 Python 脚本保持一致，并兼容 Mysteel 偶发缺失 (HH:mm)/全角符号/措辞微调的标题变体。
+ * 正则口径与既有 Python 脚本保持一致；同时以机器结构字段（marketTable breed="010101" /
+ * publish-time / JSON-LD datePublished / 列表发布时间 / URL 时间戳）兜底，避免编辑修改标题文案导致解析失败。
  */
 public final class MysteelArticleParser {
 
@@ -63,7 +65,12 @@ public final class MysteelArticleParser {
             "(?is)\"headline\"\\s*:\\s*\"([^\"]+)\"");
     private static final Pattern HTML_TITLE_PATTERN = Pattern.compile("(?is)<title[^>]*>(.*?)</title>");
     private static final Pattern URL_TIMESTAMP_PATTERN = Pattern.compile(
-            "/m/(\\d{2})(\\d{2})(\\d{2})(\\d{2})(?:/|$)");
+            "/[a-z]/(\\d{2})(\\d{2})(\\d{2})(\\d{2})(?:/|$)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern MARKET_TABLE_OPEN_TAG_PATTERN = Pattern.compile(
+            "(?is)<table\\b[^>]*\\bid=[\"']marketTable[\"'][^>]*>");
+    private static final Pattern BUILDING_STEEL_BREED_ATTR_PATTERN = Pattern.compile(
+            "(?i)\\bbreed\\s*=\\s*[\"']010101[\"']");
+    private static final String DEFAULT_DISPLAY_TITLE = "杭州市场建筑钢材价格行情";
     private static final List<String> QUOTE_KEYWORDS = List.of("价格行情", "行情价格", "报价", "价格", "行情");
     private static final List<String> EXCLUDED_TITLE_KEYWORDS = List.of(
             "工程采购", "调价", "汇总", "周报", "日报", "月报", "快讯",
@@ -100,8 +107,12 @@ public final class MysteelArticleParser {
                                 BigDecimal price, String change, String remark) {
     }
 
-    /** 从标题解析出的行情时间信息。 */
+    /** 从标题/元数据解析出的行情时间信息。 */
     public record TitleInfo(LocalDate articleDate, String hhmm, String fullTitle) {
+    }
+
+    /** 列表页透传的辅助元数据（展示标题 + 列表机器发布时间，均可为空）。 */
+    public record TitleHint(String listTitle, LocalDateTime listPublishedAt) {
     }
 
     /** 标题中提取出的日期片段(年份可缺省，如列表页标题 "12月18日...")。 */
@@ -116,6 +127,9 @@ public final class MysteelArticleParser {
     }
 
     private record TitleCandidate(String text, boolean htmlTitleFallback) {
+    }
+
+    private record DateTimeMatch(LocalDate date, String hhmm) {
     }
 
     /** 解密一篇行情文章的表格行, 无密文或价格非法的行跳过。 */
@@ -136,6 +150,27 @@ public final class MysteelArticleParser {
             throw new IllegalStateException("文章中没有 marketTable 数据表");
         }
         return tableMatcher.group();
+    }
+
+    /**
+     * 页面是否包含建筑钢材现货行情表（内容结构验真）：
+     * 1) marketTable 带 Mysteel 建筑钢材品种编码 {@code breed="010101"}；或
+     * 2) marketTable 带 k/m 加密参数且至少有一行 {@code data-sort="sort"} 明细。
+     */
+    static boolean hasBuildingSteelMarketTable(String articleHtml) {
+        if (articleHtml == null || articleHtml.isBlank()) {
+            return false;
+        }
+        Matcher openTag = MARKET_TABLE_OPEN_TAG_PATTERN.matcher(articleHtml);
+        if (openTag.find() && BUILDING_STEEL_BREED_ATTR_PATTERN.matcher(openTag.group()).find()) {
+            return true;
+        }
+        Matcher tableMatcher = MARKET_TABLE_PATTERN.matcher(articleHtml);
+        if (!tableMatcher.find()) {
+            return false;
+        }
+        String table = tableMatcher.group();
+        return KM_ATTRS_PATTERN.matcher(table).find() && ROW_PATTERN.matcher(table).find();
     }
 
     /**
@@ -177,24 +212,38 @@ public final class MysteelArticleParser {
 
     /** 解析标题中的行情日期与发布时间, hhmm 形式如 1540。 */
     public static TitleInfo parseTitle(String articleHtml) {
-        return parseTitle(articleHtml, null);
+        return parseTitle(articleHtml, null, null);
+    }
+
+    /** 解析行情日期与发布时间，支持文章 URL 时间戳回退。 */
+    public static TitleInfo parseTitle(String articleHtml, String articleUrl) {
+        return parseTitle(articleHtml, articleUrl, null);
     }
 
     /**
-     * 解析标题中的行情日期与发布时间, hhmm 形式如 1540。
+     * 解析行情日期、发布时间与展示标题, hhmm 形式如 1540。
      *
-     * <p>优先解析文章自身结构化标题节点（h1 / meta detailTit / JSON-LD headline / title），
-     * 防止缺失 (HH:mm) 时被页面侧边栏或相关推荐链接串台；当标题缺时间时依次回退到文章发布时间、
-     * 时段关键词以及文章 URL 中的 {@code /m/YYMMDDHH/} 时间戳。</p>
+     * <p>三层兜底策略：</p>
+     * <ol>
+     *   <li>先排除明确的非现货日报标题（工程采购/调价/汇总/周报等）；</li>
+     *   <li>优先解析文章结构化标题节点（h1 / meta detailTit / JSON-LD headline / title），
+     *       防止缺失 (HH:mm) 时被侧边栏推荐链接串台；</li>
+     *   <li>若编辑将标题改为任意非常规措辞，只要页面通过 {@link #hasBuildingSteelMarketTable} 内容结构验真，
+     *       仍可直接从机器字段（publish-time / JSON-LD datePublished / 列表页时间 / URL 时间戳）提取时间，
+     *       标题仅作展示存库，不再因标题措辞变化导致同步失败。</li>
+     * </ol>
      */
-    public static TitleInfo parseTitle(String articleHtml, String articleUrl) {
+    public static TitleInfo parseTitle(String articleHtml, String articleUrl, TitleHint hint) {
         if (articleHtml == null || articleHtml.isBlank()) {
             throw new IllegalStateException("无法从文章解析行情时间");
         }
         List<TitleCandidate> structuredCandidates = extractStructuredTitleCandidates(articleHtml);
+        if (hasExcludedPrimaryTitle(structuredCandidates, hint)) {
+            throw buildUnparseableException(articleHtml);
+        }
+
         boolean foundStructuredQuoteTitle = false;
         TitleInfo fallbackCandidateInfo = null;
-
         for (TitleCandidate candidate : structuredCandidates) {
             if (!matchesCandidateQuoteTitle(candidate)) {
                 continue;
@@ -202,7 +251,7 @@ public final class MysteelArticleParser {
             if (!candidate.htmlTitleFallback()) {
                 foundStructuredQuoteTitle = true;
             }
-            LocalDate articleDate = resolveCandidateDate(candidate.text(), articleHtml, articleUrl);
+            LocalDate articleDate = resolveCandidateDate(candidate.text(), articleHtml, articleUrl, hint);
             if (articleDate == null) {
                 continue;
             }
@@ -212,7 +261,8 @@ public final class MysteelArticleParser {
                 return new TitleInfo(articleDate, inlineHhmm, storedTitle);
             }
             if (fallbackCandidateInfo == null) {
-                String fallbackHhmm = resolveFallbackHhmm(candidate.text(), articleHtml, articleUrl, articleDate);
+                String fallbackHhmm = resolveFallbackHhmm(
+                        candidate.text(), articleHtml, articleUrl, hint, articleDate);
                 if (fallbackHhmm != null) {
                     fallbackCandidateInfo = new TitleInfo(articleDate, fallbackHhmm, storedTitle);
                 }
@@ -222,22 +272,26 @@ public final class MysteelArticleParser {
             return fallbackCandidateInfo;
         }
         if (!foundStructuredQuoteTitle) {
-            TitleInfo bodyMatched = parseFromRawBody(articleHtml, articleUrl);
+            TitleInfo bodyMatched = parseFromRawBody(articleHtml, articleUrl, hint);
             if (bodyMatched != null) {
                 return bodyMatched;
             }
         }
-        String rawTitle = extractRawTitle(articleHtml);
-        String detail = rawTitle.isEmpty() ? "" : "，原始标题: " + rawTitle;
-        throw new IllegalStateException("无法从文章解析行情时间" + detail);
+        TitleInfo structureVerified = parseByContentStructure(structuredCandidates, articleHtml, articleUrl, hint);
+        if (structureVerified != null) {
+            return structureVerified;
+        }
+        throw buildUnparseableException(articleHtml);
+    }
+
+    /** 是否命中非现货日报文章黑名单（工程采购/调价/汇总/周报等）。 */
+    static boolean isExcludedTitle(String title) {
+        return title != null && !title.isBlank() && containsAny(title, EXCLUDED_TITLE_KEYWORDS);
     }
 
     /** 判定标题是否属于杭州建筑钢材现货行情（兼容缺失"市场"、缺失时间和措辞微调，排除非日报/工程采购/调价汇总）。 */
     static boolean isHangzhouQuoteTitle(String title) {
-        if (title == null || title.isBlank()) {
-            return false;
-        }
-        if (containsAny(title, EXCLUDED_TITLE_KEYWORDS)) {
+        if (title == null || title.isBlank() || isExcludedTitle(title)) {
             return false;
         }
         return title.contains("杭州") && title.contains("建筑钢材") && containsAny(title, QUOTE_KEYWORDS);
@@ -306,27 +360,113 @@ public final class MysteelArticleParser {
         return parseHhmmOrNull(matcher.group(GROUP_HOUR), "00");
     }
 
-    private static TitleInfo parseFromRawBody(String articleHtml, String articleUrl) {
+    private static IllegalStateException buildUnparseableException(String articleHtml) {
+        String rawTitle = extractRawTitle(articleHtml);
+        String detail = rawTitle.isEmpty() ? "" : "，原始标题: " + rawTitle;
+        return new IllegalStateException("无法从文章解析行情时间" + detail);
+    }
+
+    private static boolean hasExcludedPrimaryTitle(List<TitleCandidate> structuredCandidates, TitleHint hint) {
+        for (TitleCandidate candidate : structuredCandidates) {
+            if (!candidate.htmlTitleFallback() && isExcludedTitle(candidate.text())) {
+                return true;
+            }
+        }
+        return hint != null && isExcludedTitle(hint.listTitle());
+    }
+
+    /**
+     * 内容结构验真兜底：当页面包含建筑钢材 marketTable 且未命中黑名单时，
+     * 即使编辑把标题写成完全非标准文案，也直接从机器发布时间 / 列表时间 / URL 时间戳提取时间。
+     */
+    private static TitleInfo parseByContentStructure(List<TitleCandidate> structuredCandidates,
+                                                     String articleHtml,
+                                                     String articleUrl,
+                                                     TitleHint hint) {
+        if (!hasBuildingSteelMarketTable(articleHtml)) {
+            return null;
+        }
+        String displayTitle = resolveDisplayTitle(structuredCandidates, hint);
+        String inlineHhmm = extractInlineHhmm(displayTitle);
+        LocalDate titleDate = resolveCandidateDate(displayTitle, articleHtml, articleUrl, hint);
+        if (titleDate != null && inlineHhmm != null) {
+            return new TitleInfo(titleDate, inlineHhmm, truncateTitle(displayTitle));
+        }
+
+        DateTimeMatch articlePublish = extractFirstTimestamp(articleHtml, ARTICLE_PUBLISH_TIMESTAMP_PATTERN);
+        if (articlePublish != null) {
+            LocalDate resolvedDate = titleDate != null ? titleDate : articlePublish.date();
+            String hhmm = resolvedDate.equals(articlePublish.date())
+                    ? articlePublish.hhmm()
+                    : resolveFallbackHhmm(displayTitle, articleHtml, articleUrl, hint, resolvedDate);
+            if (hhmm != null) {
+                return new TitleInfo(resolvedDate, hhmm, truncateTitle(displayTitle));
+            }
+        }
+        if (hint != null && hint.listPublishedAt() != null) {
+            LocalDateTime listTs = hint.listPublishedAt();
+            LocalDate resolvedDate = titleDate != null ? titleDate : listTs.toLocalDate();
+            if (resolvedDate.equals(listTs.toLocalDate())) {
+                String hhmm = formatHhmm(listTs);
+                return new TitleInfo(resolvedDate, hhmm, truncateTitle(displayTitle));
+            }
+        }
+        LocalDate urlDate = extractUrlDate(articleUrl);
+        if (urlDate != null) {
+            LocalDate resolvedDate = titleDate != null ? titleDate : urlDate;
+            String hhmm = resolveFallbackHhmm(displayTitle, articleHtml, articleUrl, hint, resolvedDate);
+            if (hhmm != null) {
+                return new TitleInfo(resolvedDate, hhmm, truncateTitle(displayTitle));
+            }
+        }
+        DateTimeMatch contextPublish = extractFirstTimestamp(articleHtml, PUBLISH_CONTEXT_TIMESTAMP_PATTERN);
+        if (contextPublish != null) {
+            LocalDate resolvedDate = titleDate != null ? titleDate : contextPublish.date();
+            if (resolvedDate.equals(contextPublish.date())) {
+                return new TitleInfo(resolvedDate, contextPublish.hhmm(), truncateTitle(displayTitle));
+            }
+        }
+        return null;
+    }
+
+    private static String resolveDisplayTitle(List<TitleCandidate> structuredCandidates, TitleHint hint) {
+        for (TitleCandidate candidate : structuredCandidates) {
+            if (!candidate.htmlTitleFallback() && !candidate.text().isBlank()) {
+                return candidate.text();
+            }
+        }
+        if (hint != null && hint.listTitle() != null && !hint.listTitle().isBlank()) {
+            return hint.listTitle().trim();
+        }
+        for (TitleCandidate candidate : structuredCandidates) {
+            if (!candidate.text().isBlank()) {
+                return candidate.text();
+            }
+        }
+        return DEFAULT_DISPLAY_TITLE;
+    }
+
+    private static TitleInfo parseFromRawBody(String articleHtml, String articleUrl, TitleHint hint) {
         Matcher matcher = TITLE_PATTERN.matcher(articleHtml);
         if (matcher.find()) {
             LocalDate date = parseDateOrNull(matcher.group(GROUP_YEAR),
                     matcher.group(GROUP_MONTH), matcher.group(GROUP_DAY));
             String hhmm = parseHhmmOrNull(matcher.group(GROUP_HOUR), matcher.group(GROUP_MINUTE));
             String matched = matcher.group().trim();
-            if (date != null && hhmm != null && !containsAny(matched, EXCLUDED_TITLE_KEYWORDS)) {
+            if (date != null && hhmm != null && !isExcludedTitle(matched)) {
                 return new TitleInfo(date, hhmm, truncateTitle(matched));
             }
         }
         Matcher dateOnlyMatcher = TITLE_DATE_ONLY_PATTERN.matcher(articleHtml);
         while (dateOnlyMatcher.find()) {
             String matchedTitle = dateOnlyMatcher.group().trim();
-            if (containsAny(matchedTitle, EXCLUDED_TITLE_KEYWORDS)) {
+            if (isExcludedTitle(matchedTitle)) {
                 continue;
             }
             LocalDate date = parseDateOrNull(dateOnlyMatcher.group(GROUP_YEAR),
                     dateOnlyMatcher.group(GROUP_MONTH), dateOnlyMatcher.group(GROUP_DAY));
             if (date != null) {
-                String fallbackHhmm = resolveFallbackHhmm(matchedTitle, articleHtml, articleUrl, date);
+                String fallbackHhmm = resolveFallbackHhmm(matchedTitle, articleHtml, articleUrl, hint, date);
                 if (fallbackHhmm != null) {
                     return new TitleInfo(date, fallbackHhmm, truncateTitle(matchedTitle));
                 }
@@ -384,33 +524,44 @@ public final class MysteelArticleParser {
             return false;
         }
         String text = candidate.text();
-        if (containsAny(text, EXCLUDED_TITLE_KEYWORDS)) {
+        if (isExcludedTitle(text)) {
             return false;
         }
         boolean hasBreed = text.contains("建筑钢材") || text.contains("螺纹钢") || text.contains("钢筋");
         return text.contains("杭州") && hasBreed && (text.contains("价格行情") || text.contains("报价"));
     }
 
-    private static LocalDate resolveCandidateDate(String candidateTitle, String articleHtml, String articleUrl) {
+    private static LocalDate resolveCandidateDate(String candidateTitle,
+                                                  String articleHtml,
+                                                  String articleUrl,
+                                                  TitleHint hint) {
         TitleDate titleDate = extractDateFromTitle(candidateTitle);
         if (titleDate != null) {
             if (titleDate.year() != null) {
                 return parseDateOrNull(String.valueOf(titleDate.year()),
                         String.valueOf(titleDate.month()), String.valueOf(titleDate.day()));
             }
-            LocalDate resolved = resolveDateByMonthDay(titleDate.month(), titleDate.day(), articleHtml, articleUrl);
+            LocalDate resolved = resolveDateByMonthDay(
+                    titleDate.month(), titleDate.day(), articleHtml, articleUrl, hint);
             if (resolved != null) {
                 return resolved;
             }
         }
-        LocalDate publishDate = extractFirstTimestampDate(articleHtml, ARTICLE_PUBLISH_TIMESTAMP_PATTERN);
-        if (publishDate != null) {
-            return publishDate;
+        DateTimeMatch publishTs = extractFirstTimestamp(articleHtml, ARTICLE_PUBLISH_TIMESTAMP_PATTERN);
+        if (publishTs != null) {
+            return publishTs.date();
+        }
+        if (hint != null && hint.listPublishedAt() != null) {
+            return hint.listPublishedAt().toLocalDate();
         }
         return extractUrlDate(articleUrl);
     }
 
-    private static LocalDate resolveDateByMonthDay(int month, int day, String articleHtml, String articleUrl) {
+    private static LocalDate resolveDateByMonthDay(int month,
+                                                   int day,
+                                                   String articleHtml,
+                                                   String articleUrl,
+                                                   TitleHint hint) {
         for (Pattern pattern : List.of(
                 ARTICLE_PUBLISH_TIMESTAMP_PATTERN, PUBLISH_CONTEXT_TIMESTAMP_PATTERN, GENERAL_TIMESTAMP_PATTERN)) {
             Matcher matcher = pattern.matcher(articleHtml);
@@ -422,6 +573,12 @@ public final class MysteelArticleParser {
                 }
             }
         }
+        if (hint != null && hint.listPublishedAt() != null) {
+            LocalDate listDate = hint.listPublishedAt().toLocalDate();
+            if (listDate.getMonthValue() == month && listDate.getDayOfMonth() == day) {
+                return listDate;
+            }
+        }
         LocalDate urlDate = extractUrlDate(articleUrl);
         if (urlDate != null && urlDate.getMonthValue() == month && urlDate.getDayOfMonth() == day) {
             return urlDate;
@@ -429,13 +586,14 @@ public final class MysteelArticleParser {
         return null;
     }
 
-    private static LocalDate extractFirstTimestampDate(String articleHtml, Pattern pattern) {
+    private static DateTimeMatch extractFirstTimestamp(String articleHtml, Pattern pattern) {
         Matcher matcher = pattern.matcher(articleHtml);
         while (matcher.find()) {
             LocalDate date = parseDateOrNull(matcher.group(GROUP_YEAR),
                     matcher.group(GROUP_MONTH), matcher.group(GROUP_DAY));
-            if (date != null) {
-                return date;
+            String hhmm = parseHhmmOrNull(matcher.group(GROUP_HOUR), matcher.group(GROUP_MINUTE));
+            if (date != null && hhmm != null) {
+                return new DateTimeMatch(date, hhmm);
             }
         }
         return null;
@@ -483,6 +641,7 @@ public final class MysteelArticleParser {
     private static String resolveFallbackHhmm(String matchedTitle,
                                               String articleHtml,
                                               String articleUrl,
+                                              TitleHint hint,
                                               LocalDate articleDate) {
         String inlineHhmm = extractInlineHhmm(matchedTitle);
         if (inlineHhmm != null) {
@@ -492,6 +651,10 @@ public final class MysteelArticleParser {
                 articleHtml, articleDate, ARTICLE_PUBLISH_TIMESTAMP_PATTERN);
         if (articlePublishHhmm != null) {
             return articlePublishHhmm;
+        }
+        if (hint != null && hint.listPublishedAt() != null
+                && articleDate.equals(hint.listPublishedAt().toLocalDate())) {
+            return formatHhmm(hint.listPublishedAt());
         }
         String publishHhmm = extractPublishTimestampHhmm(articleHtml, articleDate, PUBLISH_CONTEXT_TIMESTAMP_PATTERN);
         if (publishHhmm != null) {
@@ -510,6 +673,10 @@ public final class MysteelArticleParser {
             return rawTitlePeriodHhmm;
         }
         return extractUrlHhmm(articleUrl, articleDate);
+    }
+
+    private static String formatHhmm(LocalDateTime dateTime) {
+        return String.format(Locale.ROOT, "%02d%02d", dateTime.getHour(), dateTime.getMinute());
     }
 
     private static String extractPublishTimestampHhmm(String articleHtml,

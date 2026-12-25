@@ -1,17 +1,23 @@
 package com.leo.erp.market.mysteel;
 
+import com.leo.erp.common.error.BusinessException;
+import com.leo.erp.common.error.ErrorCode;
 import com.leo.erp.common.retry.TransientCallException;
 import org.springframework.stereotype.Component;
 
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,6 +29,11 @@ import java.util.regex.Pattern;
  * 第 1 页只覆盖最近约 17 个交易日；更早的日期在第 1 页上根本不存在，补数会直接报「未找到行情文章」。
  * 站点支持 {@code ?startTime=yyyy-MM-dd&endTime=yyyy-MM-dd} 过滤（实测可用），
  * 因此这里按目标日期查询，让任意历史日期都可定位，且无需翻页。</p>
+ *
+ * <p><b>为什么列表页优先按 {@code <ul class="nlist">} 结构化取数而不强依赖标题文案:</b>
+ * 该列表 URL 本身是 Mysteel 杭州建筑钢材专属频道，且按日过滤。{@code nlist} 内的 {@code <li>}
+ * 已带机器发布的 {@code <span class="date">} 时间戳；按结构字段 + 排除词筛选，
+ * 即使编辑手打标题缺少时间/城市/标准措辞也能稳定收录，并把列表发布时间透传给正文解析作兜底。</p>
  */
 @Component
 public class MysteelClient {
@@ -35,18 +46,39 @@ public class MysteelClient {
     private static final Pattern NLIST_PATTERN = Pattern.compile(
             "(?is)<ul\\b[^>]*class=[\"'][^\"']*\\bnlist\\b[^\"']*[\"'][^>]*>(.*?)</ul>");
     private static final Pattern LIST_ITEM_PATTERN = Pattern.compile("(?is)<li\\b[^>]*>(.*?)</li>");
-    private static final Pattern LIST_ITEM_DATE_PATTERN = Pattern.compile(
+    private static final Pattern LIST_ITEM_TIMESTAMP_PATTERN = Pattern.compile(
             "(?is)<span\\b[^>]*class=[\"'][^\"']*\\bdate\\b[^\"']*[\"'][^>]*>\\s*"
-                    + "(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})");
+                    + "(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})(?:\\s+(\\d{1,2})[:：](\\d{2})(?:[:：]\\d{2})?)?");
     private static final Pattern ANCHOR_TAG_PATTERN = Pattern.compile("(?is)<a\\b([^>]+)>");
     private static final Pattern HREF_ATTR_PATTERN = Pattern.compile("(?is)\\bhref\\s*=\\s*([\"'])([^\"']+)\\1");
     private static final Pattern TITLE_ATTR_PATTERN = Pattern.compile("(?is)\\btitle\\s*=\\s*([\"'])([^\"']+)\\1");
     private static final Pattern ARTICLE_URL_PATTERN = Pattern.compile(
             "(?i)^(?:https?:)?//jiancai\\.mysteel\\.com/m/[^\\s\"']+$");
+    private static final Pattern ALLOWED_MYSTEEL_HOST_PATTERN = Pattern.compile("^[a-z0-9-]+\\.mysteel\\.com$");
+    private static final Pattern ALLOWED_ARTICLE_PATH_PATTERN = Pattern.compile("^/[a-zA-Z0-9/_-]+\\.html$");
     private static final int MAX_ANCHOR_TEXT_SCAN = 200;
+    private static final int MAX_MANUAL_URL_LENGTH = 255;
+    private static final int HTTP_DEFAULT_PORT = 80;
+    private static final int HTTPS_DEFAULT_PORT = 443;
     private static final int GROUP_YEAR = 1;
     private static final int GROUP_MONTH = 2;
     private static final int GROUP_DAY = 3;
+    private static final int GROUP_HOUR = 4;
+    private static final int GROUP_MINUTE = 5;
+
+    /** 列表页提取的文章条目：URL + 列表展示标题 + 列表项机器发布时间（可空）。 */
+    public record ArticleEntry(String url, String listTitle, LocalDateTime listPublishedAt) {
+
+        public MysteelArticleParser.TitleHint toTitleHint() {
+            if ((listTitle == null || listTitle.isBlank()) && listPublishedAt == null) {
+                return null;
+            }
+            return new MysteelArticleParser.TitleHint(listTitle, listPublishedAt);
+        }
+    }
+
+    private record ListItemTime(LocalDate date, LocalDateTime publishedAt) {
+    }
 
     private final MysteelProperties properties;
     private final MysteelFetcher fetcher;
@@ -65,22 +97,27 @@ public class MysteelClient {
         return findArticleUrls(date).stream().findFirst();
     }
 
-    /** 在列表页查找指定日期当天所有杭州建筑钢材价格行情文章(按列表顺序, 新→旧)。 */
+    /** 在列表页查找指定日期当天所有杭州建筑钢材价格行情文章 URL(按列表顺序, 新→旧)。 */
     public List<String> findArticleUrls(LocalDate date) {
+        return findArticles(date).stream().map(ArticleEntry::url).toList();
+    }
+
+    /** 在列表页查找指定日期当天所有杭州建筑钢材价格行情文章及其列表元数据(按列表顺序, 新→旧)。 */
+    public List<ArticleEntry> findArticles(LocalDate date) {
         String listHtml = listHtml(date);
-        Set<String> urls = new LinkedHashSet<>();
+        Map<String, ArticleEntry> entries = new LinkedHashMap<>();
         Matcher nlistMatcher = NLIST_PATTERN.matcher(listHtml);
         if (nlistMatcher.find()) {
             Matcher itemMatcher = LIST_ITEM_PATTERN.matcher(nlistMatcher.group(1));
             while (itemMatcher.find()) {
                 String itemHtml = itemMatcher.group(1);
-                LocalDate itemDate = extractListItemDate(itemHtml);
-                collectMatchingUrls(itemHtml, itemDate, date, urls);
+                ListItemTime itemTime = extractListItemTime(itemHtml);
+                collectMatchingEntries(itemHtml, itemTime, true, date, entries);
             }
         } else {
-            collectMatchingUrls(listHtml, null, date, urls);
+            collectMatchingEntries(listHtml, null, false, date, entries);
         }
-        return new ArrayList<>(urls);
+        return new ArrayList<>(entries.values());
     }
 
     /** 下载行情文章 HTML。 */
@@ -88,10 +125,53 @@ public class MysteelClient {
         return fetcher.fetch(articleUrl, "行情文章");
     }
 
-    private static void collectMatchingUrls(String htmlFragment,
-                                            LocalDate itemDate,
-                                            LocalDate targetDate,
-                                            Set<String> urls) {
+    /**
+     * 校验并归一化人工输入的 Mysteel 文章链接（防 SSRF 并去重跟踪参数，保证入库幂等）。
+     * 仅允许 {@code https://<subdomain>.mysteel.com/*.html} 且不含用户信息、非标准端口或路径穿越。
+     */
+    public static String validateArticleUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请填写有效的我的钢铁网行情文章链接");
+        }
+        String trimmed = rawUrl.trim();
+        if (trimmed.length() > MAX_MANUAL_URL_LENGTH) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "行情文章链接过长");
+        }
+        URI uri;
+        try {
+            uri = URI.create(trimmed);
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "行情文章链接格式不正确");
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null || (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme))) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "行情文章链接必须使用 http/https 协议");
+        }
+        if (uri.getUserInfo() != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "行情文章链接不允许包含用户信息");
+        }
+        String host = uri.getHost();
+        if (host == null || !ALLOWED_MYSTEEL_HOST_PATTERN.matcher(host.toLowerCase(Locale.ROOT)).matches()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "仅支持导入我的钢铁网(*.mysteel.com)的行情文章链接");
+        }
+        int port = uri.getPort();
+        if (port != -1 && port != HTTP_DEFAULT_PORT && port != HTTPS_DEFAULT_PORT) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "行情文章链接不允许指定非标准端口");
+        }
+        String path = uri.getPath();
+        if (path == null || path.contains("..") || !ALLOWED_ARTICLE_PATH_PATTERN.matcher(path).matches()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "行情文章链接路径无效，请粘贴完整的我的钢铁网 .html 文章地址");
+        }
+        return "https://" + host.toLowerCase(Locale.ROOT) + path;
+    }
+
+    private static void collectMatchingEntries(String htmlFragment,
+                                               ListItemTime itemTime,
+                                               boolean insideDedicatedList,
+                                               LocalDate targetDate,
+                                               Map<String, ArticleEntry> entries) {
         Matcher anchorMatcher = ANCHOR_TAG_PATTERN.matcher(htmlFragment);
         while (anchorMatcher.find()) {
             String attrs = anchorMatcher.group(1);
@@ -105,8 +185,10 @@ public class MysteelClient {
             } else {
                 title = MysteelArticleParser.cleanText(title);
             }
-            if (matchesTargetQuote(href, title, itemDate, targetDate)) {
-                urls.add(href);
+            LocalDate itemDate = itemTime != null ? itemTime.date() : null;
+            LocalDateTime itemPublishedAt = itemTime != null ? itemTime.publishedAt() : null;
+            if (matchesTargetQuote(href, title, itemDate, insideDedicatedList, targetDate)) {
+                entries.putIfAbsent(href, new ArticleEntry(href, title, itemPublishedAt));
             }
         }
     }
@@ -114,8 +196,12 @@ public class MysteelClient {
     private static boolean matchesTargetQuote(String articleUrl,
                                               String title,
                                               LocalDate itemDate,
+                                              boolean insideDedicatedList,
                                               LocalDate targetDate) {
-        if (!MysteelArticleParser.isHangzhouQuoteTitle(title)) {
+        if (MysteelArticleParser.isExcludedTitle(title)) {
+            return false;
+        }
+        if (!insideDedicatedList && !MysteelArticleParser.isHangzhouQuoteTitle(title)) {
             return false;
         }
         MysteelArticleParser.TitleDate titleDate = MysteelArticleParser.extractDateFromTitle(title);
@@ -128,16 +214,23 @@ public class MysteelClient {
         return targetDate.equals(MysteelArticleParser.extractUrlDate(articleUrl));
     }
 
-    private static LocalDate extractListItemDate(String itemHtml) {
-        Matcher matcher = LIST_ITEM_DATE_PATTERN.matcher(itemHtml);
+    private static ListItemTime extractListItemTime(String itemHtml) {
+        Matcher matcher = LIST_ITEM_TIMESTAMP_PATTERN.matcher(itemHtml);
         if (!matcher.find()) {
             return null;
         }
         try {
-            return LocalDate.of(
+            LocalDate date = LocalDate.of(
                     Integer.parseInt(matcher.group(GROUP_YEAR)),
                     Integer.parseInt(matcher.group(GROUP_MONTH)),
                     Integer.parseInt(matcher.group(GROUP_DAY)));
+            String hourText = matcher.group(GROUP_HOUR);
+            String minuteText = matcher.group(GROUP_MINUTE);
+            if (hourText != null && minuteText != null) {
+                LocalTime time = LocalTime.of(Integer.parseInt(hourText), Integer.parseInt(minuteText));
+                return new ListItemTime(date, LocalDateTime.of(date, time));
+            }
+            return new ListItemTime(date, null);
         } catch (RuntimeException ex) {
             return null;
         }
@@ -151,11 +244,11 @@ public class MysteelClient {
     private static String extractAnchorInnerText(String html, int contentStart) {
         int endLimit = Math.min(html.length(), contentStart + MAX_ANCHOR_TEXT_SCAN);
         String window = html.substring(contentStart, endLimit);
-        int closeIndex = window.toLowerCase(java.util.Locale.ROOT).indexOf("</a>");
+        int closeIndex = window.toLowerCase(Locale.ROOT).indexOf("</a>");
         if (closeIndex < 0) {
             return "";
         }
-        int nextOpenIndex = window.toLowerCase(java.util.Locale.ROOT).indexOf("<a");
+        int nextOpenIndex = window.toLowerCase(Locale.ROOT).indexOf("<a");
         if (nextOpenIndex >= 0 && nextOpenIndex < closeIndex) {
             return "";
         }

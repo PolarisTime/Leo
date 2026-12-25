@@ -177,10 +177,37 @@ class MysteelArticleParserTest {
     }
 
     @Test
+    void parseTitle_fallsBackToContentStructureWhenEditorialTitleIsArbitrary() {
+        String html = """
+                <h1 class="content-title">杭城早盘最新报价</h1>
+                <span class="content-info-text publish-time">2026-12-26 09:35</span>
+                <table id="marketTable" class="table" breed="010101"></table>
+                """;
+        MysteelArticleParser.TitleInfo info = MysteelArticleParser.parseTitle(
+                html, "https://jiancai.mysteel.com/m/26122609/WEIRD.html");
+        assertThat(info.articleDate()).isEqualTo(LocalDate.of(2026, 12, 26));
+        assertThat(info.hhmm()).isEqualTo("0935");
+        assertThat(info.fullTitle()).isEqualTo("杭城早盘最新报价");
+
+        String noTimestampHtml = """
+                <h1 class="content-title">早盘最新价格</h1>
+                <table id="marketTable" class="table" breed="010101"></table>
+                """;
+        MysteelArticleParser.TitleHint hint = new MysteelArticleParser.TitleHint(
+                "早盘最新价格", java.time.LocalDateTime.of(2026, 12, 26, 9, 38));
+        MysteelArticleParser.TitleInfo fromHint = MysteelArticleParser.parseTitle(
+                noTimestampHtml, "https://jiancai.mysteel.com/m/26122609/WEIRD2.html", hint);
+        assertThat(fromHint.articleDate()).isEqualTo(LocalDate.of(2026, 12, 26));
+        assertThat(fromHint.hhmm()).isEqualTo("0938");
+        assertThat(fromHint.fullTitle()).isEqualTo("早盘最新价格");
+    }
+
+    @Test
     void parseTitle_rejectsNonDailyQuoteTitle() {
         String html = """
                 <h1 class="content-title">2026年12月18日杭州市场建筑钢材工程采购价格行情</h1>
                 <span class="content-info-text publish-time">2026-12-18 09:40</span>
+                <table id="marketTable" class="table" breed="010101"></table>
                 """;
         assertThatThrownBy(() -> MysteelArticleParser.parseTitle(
                 html, "https://jiancai.mysteel.com/m/26121809/ENG.html"))

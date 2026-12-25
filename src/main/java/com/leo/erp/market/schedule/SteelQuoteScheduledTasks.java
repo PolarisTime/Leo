@@ -11,10 +11,14 @@ import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Mysteel 行情定时抓取: 每日 10:35 / 13:05 / 16:35(Asia/Shanghai), 覆盖上午/中午/下午发布节奏。
+ *
+ * <p>每次调度均执行幂等的当日全时段 {@code syncAll(today)}：已入库文章跳过不重复抓取，
+ * 若上午/中午因晚发或瞬时失败漏抓，后续定时轮次会自动补齐。</p>
  */
 @Slf4j
 @Component
@@ -48,9 +52,13 @@ public class SteelQuoteScheduledTasks {
             boolean executed = clusterScheduleLock.runIfLocked(ScheduleJob.STEEL_QUOTE_SYNC, () -> {
                 try {
                     LocalDate today = LocalDate.now(ZoneId.of(properties.getSync().getZone()));
-                    SteelQuoteSyncService.SyncResult result = steelQuoteSyncService.sync(today);
-                    log.info("定时行情同步完成: {} {} ({} 行, 新文章={})", result.articleDate(), result.articleTime(),
-                            result.rowCount(), result.created());
+                    List<SteelQuoteSyncService.SyncResult> results = steelQuoteSyncService.syncAll(today);
+                    long createdCount = results.stream().filter(SteelQuoteSyncService.SyncResult::created).count();
+                    int totalRows = results.stream().mapToInt(SteelQuoteSyncService.SyncResult::rowCount).sum();
+                    List<String> periods = results.stream()
+                            .map(SteelQuoteSyncService.SyncResult::period).distinct().toList();
+                    log.info("定时行情同步完成: {} {} (共 {} 篇, 新入库 {} 篇, {} 行)",
+                            today, periods, results.size(), createdCount, totalRows);
                 } catch (QuoteNotPublishedException ex) {
                     // 站点该日未发布(休市/节假日)属预期结果, 记为跳过而不是错误。
                     log.info("定时行情同步跳过: 该日无行情文章 - {}", ex.getMessage());

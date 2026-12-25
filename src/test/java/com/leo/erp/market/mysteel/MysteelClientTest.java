@@ -186,6 +186,51 @@ class MysteelClientTest {
         assertThat(urls).containsExactly("https://jiancai.mysteel.com/m/26021809/OK.html");
     }
 
+    @Test
+    void findArticles_专属列表按机器日期收录并透传发布时间_不依赖编辑手打标题文案() {
+        when(properties.getListUrl()).thenReturn(LIST_URL);
+        String html = "x".repeat(12000) + """
+                <ul class="nlist">
+                  <li>
+                    <span class="date">2026-12-26 09:38</span>
+                    ·<a href="https://jiancai.mysteel.com/m/26122609/WEIRD.html" title="杭城早盘最新报价" target="_blank">杭城早盘最新报价</a>
+                  </li>
+                  <li>
+                    <span class="date">2026-12-26 10:05</span>
+                    ·<a href="https://jiancai.mysteel.com/m/26122610/EXCLUDED.html" title="杭城钢厂调价汇总" target="_blank">杭城钢厂调价汇总</a>
+                  </li>
+                </ul>
+                """;
+        when(fetcher.fetch(anyString(), anyString(), any())).thenReturn(html);
+
+        List<MysteelClient.ArticleEntry> entries = client.findArticles(LocalDate.of(2026, 12, 26));
+
+        assertThat(entries).hasSize(1);
+        assertThat(entries.get(0).url()).isEqualTo("https://jiancai.mysteel.com/m/26122609/WEIRD.html");
+        assertThat(entries.get(0).listTitle()).isEqualTo("杭城早盘最新报价");
+        assertThat(entries.get(0).listPublishedAt()).isEqualTo(java.time.LocalDateTime.of(2026, 12, 26, 9, 38));
+    }
+
+    @Test
+    void validateArticleUrl_归一化合法链接并拦截SSRF与非法路径() {
+        assertThat(MysteelClient.validateArticleUrl(
+                "http://JIANCAI.MYSTEEL.COM/m/26121809/B0F16B99446FE5D5.html?from=share#top"))
+                .isEqualTo("https://jiancai.mysteel.com/m/26121809/B0F16B99446FE5D5.html");
+
+        for (String badUrl : List.of(
+                "",
+                "http://127.0.0.1/m/26121809/A.html",
+                "https://evil.com/m/26121809/A.html",
+                "https://jiancai.mysteel.com@evil.com/m/26121809/A.html",
+                "https://jiancai.mysteel.com:8443/m/26121809/A.html",
+                "https://jiancai.mysteel.com/m/../secret.html",
+                "https://jiancai.mysteel.com/m/26121809/noext",
+                "ftp://jiancai.mysteel.com/m/26121809/A.html")) {
+            assertThatThrownBy(() -> MysteelClient.validateArticleUrl(badUrl))
+                    .isInstanceOf(com.leo.erp.common.error.BusinessException.class);
+        }
+    }
+
     /** 取出客户端传给传输层的内容校验函数。 */
     @SuppressWarnings("unchecked")
     private Consumer<String> capturedContentCheck() {
