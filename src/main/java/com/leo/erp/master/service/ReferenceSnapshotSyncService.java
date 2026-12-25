@@ -35,8 +35,8 @@ public class ReferenceSnapshotSyncService {
     public void syncProjectName(Long id, String name) {
         updateSnapshot("project_id", "project_name", id, name,
                 "ct_sales_contract", "fm_invoice_issue", "fm_ledger_adjustment", "fm_project_opening_balance",
-                "fm_receipt", "lg_freight_bill_item", "so_sales_order", "so_sales_outbound", "st_customer_statement",
-                "st_freight_statement_item");
+                "fm_receipt", "lg_freight_bill_item", "mk_quote_sheet", "so_sales_order", "so_sales_outbound",
+                "so_sales_return", "st_customer_statement", "st_freight_statement_item");
     }
 
     public void syncWarehouseName(Long id, String name) {
@@ -62,9 +62,11 @@ public class ReferenceSnapshotSyncService {
         }
         for (String table : tables) {
             jdbcTemplate.update(
-                    "UPDATE " + table + " SET " + nameColumn + " = ? WHERE " + idColumn + " = ?",
+                    "UPDATE " + table + " SET " + nameColumn + " = ? WHERE " + idColumn + " = ?"
+                            + " AND " + nameColumn + " IS DISTINCT FROM ?",
                     name,
-                    id
+                    id,
+                    name
             );
         }
     }

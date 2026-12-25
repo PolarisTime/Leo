@@ -30,7 +30,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 
 /**
  * 打印导出资源接口。
@@ -75,7 +74,15 @@ public class PrintExportController {
     @RequirePermission(PermissionCodes.PRINT_EXPORTS_PRINT)
     public ResponseEntity<PrintRecordOutputResponse> createScript(
             @Valid @RequestBody @NotNull PrintRecordRequest payload) {
-        PrintOutput output = generate(payload);
+        // 打印/PDF 生成同属 CPU 密集导出路径，纳入同一闸门（见 ExportConcurrencyGuard）；
+        // 闸门在服务开启事务之前取额度，等待期间不占用数据库连接。
+        PrintOutput output = exportConcurrencyGuard.execute("print-output",
+                () -> printOutputService.generateScript(
+                        payload.templateId(),
+                        payload.moduleKey(),
+                        payload.recordId(),
+                        payload.resolvedPrintOptions()
+                ));
         if (output.kind() == PrintOutput.Kind.PDF) {
             throw new BusinessException(ErrorCode.NOT_ACCEPTABLE,
                     "该模板为 PDF 表单，请请求 POST " + ApiVersion.PREFIX + "/print-export-files");
@@ -102,28 +109,18 @@ public class PrintExportController {
     )
     @RequirePermission(PermissionCodes.PRINT_EXPORTS_PRINT)
     public ResponseEntity<byte[]> createPdf(@Valid @RequestBody @NotNull PrintRecordRequest payload) {
-        PrintOutput output = generate(payload);
-        if (output.kind() != PrintOutput.Kind.PDF) {
-            throw new BusinessException(ErrorCode.NOT_ACCEPTABLE,
-                    "该模板为套打脚本，请请求 POST " + ApiVersion.PREFIX + "/print-exports");
-        }
-        return pdfFileResponse(output);
-    }
-
-    private PrintOutput generate(PrintRecordRequest payload) {
-        // 打印/PDF 生成同属 CPU 密集导出路径，纳入同一闸门（见 ExportConcurrencyGuard）；
-        // 闸门在服务开启事务之前取额度，等待期间不占用数据库连接。
-        return exportConcurrencyGuard.execute("print-output",
-                () -> printOutputService.generateFromRecord(
+        PrintOutputService.PdfFileOutput output = exportConcurrencyGuard.execute("print-output",
+                () -> printOutputService.generatePdfFile(
                         payload.templateId(),
                         payload.moduleKey(),
                         payload.recordId(),
                         payload.resolvedPrintOptions()
                 ));
+        return pdfFileResponse(output);
     }
 
-    private ResponseEntity<byte[]> pdfFileResponse(PrintOutput output) {
-        byte[] pdf = Base64.getDecoder().decode(output.pdfBase64());
+    private ResponseEntity<byte[]> pdfFileResponse(PrintOutputService.PdfFileOutput output) {
+        byte[] pdf = output.content();
         ContentDisposition disposition = ContentDisposition.attachment()
                 .filename(output.fileName(), StandardCharsets.UTF_8)
                 .build();

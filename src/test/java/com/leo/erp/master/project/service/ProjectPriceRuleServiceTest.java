@@ -120,13 +120,46 @@ class ProjectPriceRuleServiceTest {
     }
 
     @Test
-    void replace_clearsRememberedRuleWhenRemoved() {
+    void replace_flushesSoftDeletesBeforeSavingReplacementWithSameName() {
         Project project = project(9L);
+        ProjectPriceRule existing = new ProjectPriceRule();
+        existing.setId(50L);
+        existing.setProjectId(9L);
+        existing.setName("含税价");
+        when(projectRepository.findByIdAndDeletedFlagFalse(9L)).thenReturn(Optional.of(project));
+        when(ruleRepository.findByProjectIdAndDeletedFlagFalseOrderBySortOrderAscIdAsc(9L))
+                .thenReturn(List.of(existing));
+        when(snowflakeIdGenerator.nextId()).thenReturn(200L);
+        when(ruleRepository.saveAll(anyList())).thenAnswer(i -> i.getArgument(0));
+
+        List<ProjectPriceRuleResponse> result = service.replace(9L, List.of(
+                new ProjectPriceRuleRequest(null, "含税价", "ADD", new BigDecimal("25"), null)));
+
+        assertThat(existing.isDeletedFlag()).isTrue();
+        assertThat(result).singleElement().satisfies(rule -> {
+            assertThat(rule.id()).isEqualTo(200L);
+            assertThat(rule.name()).isEqualTo("含税价");
+        });
+        // 必须在 saveAll 前 flush 软删，避免部分唯一索引 uk_project_price_rule_name 409 冲突
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(ruleRepository);
+        inOrder.verify(ruleRepository).save(existing);
+        inOrder.verify(ruleRepository).flush();
+        inOrder.verify(ruleRepository).saveAll(anyList());
+    }
+
+    @Test
+    void replace_clearsRememberedRuleWhenRemovedAndEvictsProjectOptionsCache() {
+        Project project = project(9L);
+        project.setCustomerId(77L);
         project.setLastPriceRuleId(50L);
         ProjectPriceRule existing = new ProjectPriceRule();
         existing.setId(50L);
         existing.setProjectId(9L);
         existing.setName("旧规则");
+        com.leo.erp.common.cache.AfterCommitCacheEvictor cacheEvictor =
+                org.mockito.Mockito.mock(com.leo.erp.common.cache.AfterCommitCacheEvictor.class);
+        service.setCacheEvictor(cacheEvictor);
+
         when(projectRepository.findByIdAndDeletedFlagFalse(9L)).thenReturn(Optional.of(project));
         when(ruleRepository.findByProjectIdAndDeletedFlagFalseOrderBySortOrderAscIdAsc(9L))
                 .thenReturn(List.of(existing));
@@ -136,6 +169,10 @@ class ProjectPriceRuleServiceTest {
 
         assertThat(project.getLastPriceRuleId()).isNull();
         verify(projectRepository).save(project);
+        verify(cacheEvictor).evict(
+                com.leo.erp.common.config.CacheConfig.CACHE_PROJECT_OPTIONS,
+                ProjectService.optionsCacheKey(77L)
+        );
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.leo.erp.common.error.ErrorCode;
 import com.leo.erp.common.retry.RetryExecutor;
 import com.leo.erp.common.retry.TransientCallException;
 import com.leo.erp.market.QuoteNotPublishedException;
+import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Component;
 
 import java.net.CookieManager;
@@ -32,7 +33,7 @@ import java.util.function.Consumer;
  * 重试预算由传输层统一持有, 因此上层不会再叠加一层重试。</p>
  */
 @Component
-public class MysteelFetcher {
+public class MysteelFetcher implements AutoCloseable {
 
     private static final String USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
             + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
@@ -47,6 +48,8 @@ public class MysteelFetcher {
     private final RetryExecutor retry;
     /** 当前会话 Cookie；登录成功后原地刷新，避免每篇文章都带旧 Cookie 请求一次。 */
     private volatile String sessionCookie;
+    /** 会话 Cookie 代际号，用于并发登录双重检查，防止多线程同时触发重复登录。 */
+    private volatile long cookieGeneration;
     private final Object loginLock = new Object();
 
     public MysteelFetcher(MysteelProperties properties) {
@@ -57,6 +60,12 @@ public class MysteelFetcher {
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
         this.retry = RetryExecutor.from(properties.getRetry());
+    }
+
+    @PreDestroy
+    @Override
+    public void close() {
+        httpClient.close();
     }
 
     /** 取回页面 HTML。 */
@@ -77,12 +86,13 @@ public class MysteelFetcher {
     public String fetch(String url, String what, Consumer<String> contentCheck) {
         try {
             return retry.execute(what, () -> {
+                long generationBeforeFetch = this.cookieGeneration;
                 String html = fetchDirect(url, what);
                 if (MysteelArticleParser.requiresLogin(html)) {
                     if (!hasCredentials()) {
                         throw new BusinessException(ErrorCode.BUSINESS_ERROR, loginRequiredMessage());
                     }
-                    loginAndRefreshCookie();
+                    loginAndRefreshCookie(generationBeforeFetch);
                     html = fetchDirect(url, what);
                 }
                 if (MysteelArticleParser.requiresLogin(html)) {
@@ -126,10 +136,17 @@ public class MysteelFetcher {
      * <p>登录分两步：先请求 loginJson.jsp 拿 `_login_token`，再跟随 login_success.jsp/setcookie.jsp
      * 拿 `_MSPASS_SESSION`；只有这两个会话 Cookie 同时存在，行情文章才会返回 k/m 加密价格。</p>
      */
-    private void loginAndRefreshCookie() {
+    private void loginAndRefreshCookie(long failedGeneration) {
+        if (this.cookieGeneration != failedGeneration) {
+            return;
+        }
         synchronized (loginLock) {
+            if (this.cookieGeneration != failedGeneration) {
+                return;
+            }
             try {
                 loginOnce();
+                this.cookieGeneration++;
             } catch (java.io.IOException | InterruptedException ex) {
                 if (ex instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
@@ -143,61 +160,61 @@ public class MysteelFetcher {
     private void loginOnce() throws java.io.IOException, InterruptedException {
         CookieManager cookieManager = new CookieManager();
         cookieManager.setCookiePolicy(CookiePolicy.ACCEPT_ALL);
-        HttpClient loginClient = HttpClient.newBuilder()
+        try (HttpClient loginClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(properties.getRequestTimeoutMs()))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .cookieHandler(cookieManager)
-                .build();
+                .build()) {
+            String loginUrl = properties.getLoginUrl();
+            String separator = loginUrl.contains("?") ? "&" : "?";
+            String requestUrl = loginUrl + separator
+                    + "my_username=" + encode(properties.getUsername())
+                    + "&my_password=" + md5Hex(properties.getPassword())
+                    + "&callbackJsonp=loginJsn"
+                    + "&jumpPage=" + encode(LOGIN_JUMP_PAGE)
+                    + "&site=jiancai"
+                    + "&my_rememberStatus=true"
+                    + "&vcode=";
+            HttpResponse<String> loginResponse = loginClient.send(
+                    HttpRequest.newBuilder()
+                            .uri(URI.create(requestUrl))
+                            .timeout(Duration.ofMillis(properties.getRequestTimeoutMs()))
+                            .header("User-Agent", USER_AGENT)
+                            .header("Referer", REFERER)
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            String body = loginResponse.body() == null ? "" : loginResponse.body();
+            if (loginResponse.statusCode() != 200 || !LOGIN_SUCCESS.matcher(body).find()) {
+                var failure = LOGIN_FAILURE.matcher(body);
+                String code = failure.find() ? failure.group(1) : "unknown";
+                throw new BusinessException(ErrorCode.BUSINESS_ERROR,
+                        "Mysteel 登录失败（" + code + "）：账号或密码错误、账号已过期，或需要验证码");
+            }
 
-        String loginUrl = properties.getLoginUrl();
-        String separator = loginUrl.contains("?") ? "&" : "?";
-        String requestUrl = loginUrl + separator
-                + "my_username=" + encode(properties.getUsername())
-                + "&my_password=" + md5Hex(properties.getPassword())
-                + "&callbackJsonp=loginJsn"
-                + "&jumpPage=" + encode(LOGIN_JUMP_PAGE)
-                + "&site=jiancai"
-                + "&my_rememberStatus=true"
-                + "&vcode=";
-        HttpResponse<String> loginResponse = loginClient.send(
-                HttpRequest.newBuilder()
-                        .uri(URI.create(requestUrl))
-                        .timeout(Duration.ofMillis(properties.getRequestTimeoutMs()))
-                        .header("User-Agent", USER_AGENT)
-                        .header("Referer", REFERER)
-                        .GET()
-                        .build(),
-                HttpResponse.BodyHandlers.ofString());
-        String body = loginResponse.body() == null ? "" : loginResponse.body();
-        if (loginResponse.statusCode() != 200 || !LOGIN_SUCCESS.matcher(body).find()) {
-            var failure = LOGIN_FAILURE.matcher(body);
-            String code = failure.find() ? failure.group(1) : "unknown";
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR,
-                    "Mysteel 登录失败（" + code + "）：账号或密码错误、账号已过期，或需要验证码");
+            String successUrl = loginUrl.replace("/loginJson.jsp", "/login_success.jsp")
+                    + "?callback=" + encode(LOGIN_JUMP_PAGE);
+            loginClient.send(
+                    HttpRequest.newBuilder()
+                            .uri(URI.create(successUrl))
+                            .timeout(Duration.ofMillis(properties.getRequestTimeoutMs()))
+                            .header("User-Agent", USER_AGENT)
+                            .header("Referer", REFERER)
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+
+            String cookieHeader = cookieManager.getCookieStore().getCookies().stream()
+                    .map(cookie -> cookie.getName() + "=" + cookie.getValue())
+                    .distinct()
+                    .reduce((left, right) -> left + "; " + right)
+                    .orElse("");
+            if (cookieHeader.isBlank()) {
+                throw new BusinessException(ErrorCode.BUSINESS_ERROR,
+                        "Mysteel 登录成功但未取到会话 Cookie");
+            }
+            this.sessionCookie = cookieHeader;
         }
-
-        String successUrl = loginUrl.replace("/loginJson.jsp", "/login_success.jsp")
-                + "?callback=" + encode(LOGIN_JUMP_PAGE);
-        loginClient.send(
-                HttpRequest.newBuilder()
-                        .uri(URI.create(successUrl))
-                        .timeout(Duration.ofMillis(properties.getRequestTimeoutMs()))
-                        .header("User-Agent", USER_AGENT)
-                        .header("Referer", REFERER)
-                        .GET()
-                        .build(),
-                HttpResponse.BodyHandlers.ofString());
-
-        String cookieHeader = cookieManager.getCookieStore().getCookies().stream()
-                .map(cookie -> cookie.getName() + "=" + cookie.getValue())
-                .distinct()
-                .reduce((left, right) -> left + "; " + right)
-                .orElse("");
-        if (cookieHeader.isBlank()) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR,
-                    "Mysteel 登录成功但未取到会话 Cookie");
-        }
-        this.sessionCookie = cookieHeader;
     }
 
     private static String encode(String value) {
@@ -219,8 +236,9 @@ public class MysteelFetcher {
                 .timeout(Duration.ofMillis(properties.getRequestTimeoutMs()))
                 .header("User-Agent", USER_AGENT)
                 .header("Referer", REFERER);
-        if (hasCookie()) {
-            builder.header("Cookie", sessionCookie);
+        String cookie = this.sessionCookie;
+        if (cookie != null && !cookie.isBlank()) {
+            builder.header("Cookie", cookie);
         }
         HttpRequest request = builder.GET().build();
         try {
@@ -237,11 +255,6 @@ public class MysteelFetcher {
             Thread.currentThread().interrupt();
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, what + "请求被中断");
         }
-    }
-
-    private boolean hasCookie() {
-        String cookie = sessionCookie;
-        return cookie != null && !cookie.isBlank();
     }
 
     /** 非 200 响应: 429 与 5xx 视为瞬时失败可重试, 其余为确定性失败。 */

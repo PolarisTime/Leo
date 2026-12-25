@@ -50,6 +50,8 @@ class MaterialImportProcessorTest {
         MaterialIdentityService identityService = new MaterialIdentityService(materialRepository);
         lenient().when(categoryGuard.requireActive(anyString()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
+        lenient().when(categoryGuard.requireActive(anyString(), any()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
 
         processor = new MaterialImportProcessor(
                 materialRepository, new SnowflakeIdGenerator(1), identityService, historyRecorder,

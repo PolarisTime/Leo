@@ -278,6 +278,57 @@ class SteelQuoteSyncServiceTest {
         verify(closedDayService, never()).recordClosedDay(anyString(), anyString(), any(), anyString());
     }
 
+    @Test
+    void syncAll_isolatesSingleMalformedArticleAndSyncsRemainingArticles() {
+        SteelQuoteSyncService service = service();
+        String malformedUrl = "https://jiancai.mysteel.com/m/26090911/BAD.html";
+        when(mysteelClient.findArticleUrls(DATE)).thenReturn(List.of(malformedUrl, ARTICLE_URL));
+        when(articleRepository.findByArticleUrlAndDeletedFlagFalse(malformedUrl)).thenReturn(Optional.empty());
+        when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.empty());
+        when(mysteelClient.fetchArticle(malformedUrl)).thenReturn("<html><h1>异常标题无时间</h1></html>");
+        when(mysteelClient.fetchArticle(ARTICLE_URL)).thenReturn(articleHtml("15:40"));
+        when(steelQuoteStore.persistArticle(ARTICLE_URL, articleHtml("15:40"), "杭州")).thenReturn(article());
+
+        List<SteelQuoteSyncService.SyncResult> results = service.syncAll(DATE, List.of("下午"));
+
+        assertThat(results).hasSize(1);
+        assertThat(results.get(0).articleUrl()).isEqualTo(ARTICLE_URL);
+        verify(steelQuoteStore, never()).persistArticle(eq(malformedUrl), anyString(), anyString());
+    }
+
+    @Test
+    void syncAll_withoutPeriods_isolatesPersistParseFailure() {
+        SteelQuoteSyncService service = service();
+        String malformedUrl = "https://jiancai.mysteel.com/m/26090911/BAD.html";
+        when(mysteelClient.findArticleUrls(DATE)).thenReturn(List.of(malformedUrl, ARTICLE_URL));
+        when(articleRepository.findByArticleUrlAndDeletedFlagFalse(malformedUrl)).thenReturn(Optional.empty());
+        when(articleRepository.findByArticleUrlAndDeletedFlagFalse(ARTICLE_URL)).thenReturn(Optional.empty());
+        when(mysteelClient.fetchArticle(malformedUrl)).thenReturn("<html><h1>异常标题无时间</h1></html>");
+        when(mysteelClient.fetchArticle(ARTICLE_URL)).thenReturn(articleHtml("15:40"));
+        when(steelQuoteStore.persistArticle(eq(malformedUrl), anyString(), eq("杭州")))
+                .thenThrow(new IllegalStateException("无法从文章解析行情时间，原始标题: 异常标题无时间"));
+        when(steelQuoteStore.persistArticle(eq(ARTICLE_URL), anyString(), eq("杭州"))).thenReturn(article());
+
+        List<SteelQuoteSyncService.SyncResult> results = service.syncAll(DATE);
+
+        assertThat(results).hasSize(1);
+        assertThat(results.get(0).articleUrl()).isEqualTo(ARTICLE_URL);
+    }
+
+    @Test
+    void syncAll_whenAllArticlesUnparseable_throwsBusinessExceptionWithRawTitle() {
+        SteelQuoteSyncService service = service();
+        String malformedUrl = "https://jiancai.mysteel.com/m/26090911/BAD.html";
+        when(mysteelClient.findArticleUrls(DATE)).thenReturn(List.of(malformedUrl));
+        when(articleRepository.findByArticleUrlAndDeletedFlagFalse(malformedUrl)).thenReturn(Optional.empty());
+        when(mysteelClient.fetchArticle(malformedUrl)).thenReturn("<html><h1>特殊行情简报</h1></html>");
+
+        assertThatThrownBy(() -> service.syncAll(DATE, List.of("下午")))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("无法从行情文章解析发布时段")
+                .hasMessageContaining("特殊行情简报");
+    }
+
     private SteelQuoteSyncService service() {
         MysteelProperties properties = new MysteelProperties();
         properties.setRateLimitMillis(0);

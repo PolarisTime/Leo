@@ -15,7 +15,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -54,13 +53,12 @@ class PrintExportControllerTest {
     @Test
     void create_shouldReturnPdfFileAsOk() {
         byte[] pdfBytes = {1, 2, 3};
-        PrintOutput output = PrintOutput.pdf(
-                payload(),
-                Base64.getEncoder().encodeToString(pdfBytes),
+        PrintOutputService.PdfFileOutput output = new PrintOutputService.PdfFileOutput(
+                pdfBytes,
                 MediaType.APPLICATION_PDF_VALUE,
                 "SO-001.pdf"
         );
-        when(printOutputService.generateFromRecord("tpl-1", "sales-order", 123L, PrintRenderOptions.defaults()))
+        when(printOutputService.generatePdfFile("tpl-1", "sales-order", 123L, PrintRenderOptions.defaults()))
                 .thenReturn(output);
 
         ResponseEntity<byte[]> result = controller.createPdf(new PrintRecordRequest("sales-order", "tpl-1", 123L, null));
@@ -72,7 +70,7 @@ class PrintExportControllerTest {
         assertThat(result.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION))
                 .contains("attachment")
                 .contains("SO-001.pdf");
-        assertThat(result.getBody()).containsExactly(1, 2, 3);
+        assertThat(result.getBody()).isSameAs(pdfBytes);
     }
 
     @Test
@@ -81,7 +79,7 @@ class PrintExportControllerTest {
         payload.put("templateType", "COORD");
         payload.put("templateHtml", "<div>打印</div>");
         PrintOutput output = PrintOutput.fromPayload(payload);
-        when(printOutputService.generateFromRecord("tpl-2", "sales-order", 123L, PrintRenderOptions.defaults()))
+        when(printOutputService.generateScript("tpl-2", "sales-order", 123L, PrintRenderOptions.defaults()))
                 .thenReturn(output);
 
         ResponseEntity<PrintRecordOutputResponse> result =
@@ -98,13 +96,10 @@ class PrintExportControllerTest {
 
     @Test
     void scriptEndpoint_shouldRejectPdfTemplateWith406() {
-        byte[] pdfBytes = {1, 2, 3};
-        when(printOutputService.generateFromRecord("tpl-1", "sales-order", 123L, PrintRenderOptions.defaults()))
-                .thenReturn(PrintOutput.pdf(
-                        payload(),
-                        Base64.getEncoder().encodeToString(pdfBytes),
-                        MediaType.APPLICATION_PDF_VALUE,
-                        "SO-001.pdf"
+        when(printOutputService.generateScript("tpl-1", "sales-order", 123L, PrintRenderOptions.defaults()))
+                .thenThrow(new com.leo.erp.common.error.BusinessException(
+                        com.leo.erp.common.error.ErrorCode.NOT_ACCEPTABLE,
+                        "该模板为 PDF 表单，请请求 POST /v2.0/print-export-files"
                 ));
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
@@ -116,11 +111,11 @@ class PrintExportControllerTest {
 
     @Test
     void pdfEndpoint_shouldRejectScriptTemplateWith406() {
-        Map<String, Object> payload = payload();
-        payload.put("templateType", "COORD");
-        payload.put("templateHtml", "<div>打印</div>");
-        when(printOutputService.generateFromRecord("tpl-2", "sales-order", 123L, PrintRenderOptions.defaults()))
-                .thenReturn(PrintOutput.fromPayload(payload));
+        when(printOutputService.generatePdfFile("tpl-2", "sales-order", 123L, PrintRenderOptions.defaults()))
+                .thenThrow(new com.leo.erp.common.error.BusinessException(
+                        com.leo.erp.common.error.ErrorCode.NOT_ACCEPTABLE,
+                        "该模板为套打脚本，请请求 POST /v2.0/print-exports"
+                ));
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                         controller.createPdf(new PrintRecordRequest("sales-order", "tpl-2", 123L, null)))

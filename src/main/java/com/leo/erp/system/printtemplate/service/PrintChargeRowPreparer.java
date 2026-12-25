@@ -41,14 +41,35 @@ class PrintChargeRowPreparer {
         this.jdbc = jdbc;
     }
 
+    boolean needsChargeRows(String templateHtml) {
+        return templateHtml != null && templateHtml.contains(CHARGE_NAME_PLACEHOLDER);
+    }
+
+    List<Map<String, Object>> loadChargeItems(String moduleKey, Long recordId) {
+        if (recordId == null) {
+            return List.of();
+        }
+        return jdbc.queryForList(CHARGE_ITEM_SQL, moduleKey, recordId);
+    }
+
     List<Map<String, String>> appendChargeRows(String moduleKey,
                                                Long recordId,
                                                String templateHtml,
                                                List<Map<String, String>> items) {
-        if (recordId == null || templateHtml == null || !templateHtml.contains(CHARGE_NAME_PLACEHOLDER)) {
+        return appendChargeRows(moduleKey, recordId, templateHtml, items, null);
+    }
+
+    List<Map<String, String>> appendChargeRows(String moduleKey,
+                                               Long recordId,
+                                               String templateHtml,
+                                               List<Map<String, String>> items,
+                                               List<Map<String, Object>> preloadedChargeItems) {
+        if (recordId == null || !needsChargeRows(templateHtml)) {
             return items;
         }
-        List<Map<String, Object>> chargeItems = jdbc.queryForList(CHARGE_ITEM_SQL, moduleKey, recordId);
+        List<Map<String, Object>> chargeItems = preloadedChargeItems != null
+                ? preloadedChargeItems
+                : loadChargeItems(moduleKey, recordId);
         if (chargeItems.isEmpty()) {
             return items;
         }

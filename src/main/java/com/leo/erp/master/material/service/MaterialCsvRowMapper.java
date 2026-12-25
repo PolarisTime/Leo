@@ -70,6 +70,10 @@ class MaterialCsvRowMapper {
         return optionalValue(row, headerIndexes, "materialCode");
     }
 
+    String category(List<String> row, Map<String, Integer> headerIndexes) {
+        return optionalValue(row, headerIndexes, "category");
+    }
+
     boolean isBlank(List<String> row) {
         for (String value : row) {
             if (value != null && !value.trim().isEmpty()) {

@@ -97,11 +97,43 @@ class MysteelArticleParserTest {
     }
 
     @Test
-    void parseTitle_rejectsMissingTitle() {
+    void parseTitle_supportsFullwidthColonAndWhitespace() {
+        String html = articleHtml("2026年 9月 10日 （ 15 ： 40 ） 杭州市场建筑钢材价格行情", "");
+        MysteelArticleParser.TitleInfo title = MysteelArticleParser.parseTitle(html);
+        assertThat(title.articleDate()).isEqualTo(LocalDate.of(2026, 9, 10));
+        assertThat(title.hhmm()).isEqualTo("1540");
+        assertThat(title.fullTitle()).contains("杭州市场建筑钢材价格行情");
+    }
+
+    @Test
+    void parseTitle_fallsBackToPublishTimestampWhenTimeMissingInTitle() {
+        String html = """
+                <h1>2026年9月10日杭州市场建筑钢材价格行情</h1>
+                <span class="article-time">发布时间：2026-09-10 13:20:05</span>
+                """;
+        MysteelArticleParser.TitleInfo title = MysteelArticleParser.parseTitle(html);
+        assertThat(title.articleDate()).isEqualTo(LocalDate.of(2026, 9, 10));
+        assertThat(title.hhmm()).isEqualTo("1320");
+        assertThat(title.fullTitle()).isEqualTo("2026年9月10日杭州市场建筑钢材价格行情");
+    }
+
+    @Test
+    void parseTitle_fallsBackToPeriodKeywordsWhenTimestampMissing() {
+        assertThat(MysteelArticleParser.parseTitle("<h1>2026年9月10日杭州市场建筑钢材早盘价格行情</h1>").hhmm())
+                .isEqualTo("1000");
+        assertThat(MysteelArticleParser.parseTitle("<h1>2026年9月10日(午盘)杭州市场建筑钢材价格行情</h1>").hhmm())
+                .isEqualTo("1200");
+        assertThat(MysteelArticleParser.parseTitle("<h1>2026年9月10日杭州市场建筑钢材下午价格行情</h1>").hhmm())
+                .isEqualTo("1500");
+    }
+
+    @Test
+    void parseTitle_rejectsMissingTitleAndIncludesRawTitle() {
         String html = articleHtml("其他文章标题", "");
         assertThatThrownBy(() -> MysteelArticleParser.parseTitle(html))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("无法从文章解析行情时间");
+                .hasMessageContaining("无法从文章解析行情时间")
+                .hasMessageContaining("其他文章标题");
     }
 
     @Test

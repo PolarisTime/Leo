@@ -1,6 +1,5 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.leo.erp.attachment.api.AttachmentRecordAccess;
 import com.leo.erp.common.api.PageQuery;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.system.printtemplate.repository.PrintTemplateRepository;
@@ -39,9 +38,6 @@ class PrintScriptServicePageItemsTest {
     private PrintLayoutLodopRenderer layoutLodopRenderer;
 
     @Mock
-    private AttachmentRecordAccess recordAccessService;
-
-    @Mock
     private PrintRuntimeProperties runtimeProperties;
 
     @Mock
@@ -49,6 +45,9 @@ class PrintScriptServicePageItemsTest {
 
     @Mock
     private PrintSpecLengthResolver specLengthResolver;
+
+    @Mock
+    private PrintChargeRowPreparer chargeRowPreparer;
 
     @InjectMocks
     private PrintScriptService service;

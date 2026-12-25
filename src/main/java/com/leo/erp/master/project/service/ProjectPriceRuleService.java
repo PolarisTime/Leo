@@ -1,5 +1,7 @@
 package com.leo.erp.master.project.service;
 
+import com.leo.erp.common.cache.AfterCommitCacheEvictor;
+import com.leo.erp.common.config.CacheConfig;
 import com.leo.erp.common.support.ValidationMessages;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
@@ -11,9 +13,11 @@ import com.leo.erp.master.project.repository.ProjectPriceRuleRepository;
 import com.leo.erp.master.project.repository.ProjectRepository;
 import com.leo.erp.master.project.web.dto.ProjectPriceRuleRequest;
 import com.leo.erp.master.project.web.dto.ProjectPriceRuleResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -37,6 +41,7 @@ public class ProjectPriceRuleService {
     private final ProjectRepository projectRepository;
     private final ProjectPriceRuleRepository ruleRepository;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
+    private AfterCommitCacheEvictor cacheEvictor;
 
     public ProjectPriceRuleService(ProjectRepository projectRepository,
                                    ProjectPriceRuleRepository ruleRepository,
@@ -44,6 +49,12 @@ public class ProjectPriceRuleService {
         this.projectRepository = projectRepository;
         this.ruleRepository = ruleRepository;
         this.snowflakeIdGenerator = snowflakeIdGenerator;
+    }
+
+    /** 缓存失效统一走 after-commit helper；单测直接构造服务时为 null，跳过失效即可。 */
+    @Autowired(required = false)
+    void setCacheEvictor(AfterCommitCacheEvictor cacheEvictor) {
+        this.cacheEvictor = cacheEvictor;
     }
 
     @Transactional(readOnly = true)
@@ -65,8 +76,9 @@ public class ProjectPriceRuleService {
         Set<String> seenNames = new HashSet<>();
         List<ProjectPriceRule> existing = ruleRepository
                 .findByProjectIdAndDeletedFlagFalseOrderBySortOrderAscIdAsc(projectId);
-        List<ProjectPriceRule> reconciled = new ArrayList<>();
-        int sortOrder = 0;
+        // 先完成全量校验与目标归属解析，不提前改写托管实体，确保软删 flush 时只刷 deleted_flag=true。
+        List<ValidatedRule> validated = new ArrayList<>(items.size());
+        Set<Long> keptIds = new HashSet<>();
         for (ProjectPriceRuleRequest request : items) {
             if (request == null) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "价格规定不能为空");
@@ -76,51 +88,82 @@ public class ProjectPriceRuleService {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "规定名称重复: " + name);
             }
             String mode = normalizeMode(request.mode());
-            java.math.BigDecimal amount = requireAmount(request.amount());
-            ProjectPriceRule rule = resolveRule(existing, request.id());
+            BigDecimal amount = requireAmount(request.amount());
+            ProjectPriceRule existingRule = request.id() == null ? null : requireExistingRule(existing, request.id());
+            if (existingRule != null) {
+                keptIds.add(existingRule.getId());
+            }
+            validated.add(new ValidatedRule(existingRule, name, mode, amount, trimToNull(request.remark())));
+        }
+
+        // 请求未携带的既有规则: 先软删除并立即 flush，释放部分唯一索引 uk_project_price_rule_name，
+        // 避免 Hibernate 默认先 INSERT 后 UPDATE 触发同名替换 409 冲突。
+        boolean softDeletedAny = false;
+        for (ProjectPriceRule rule : existing) {
+            if (!keptIds.contains(rule.getId())) {
+                rule.setDeletedFlag(true);
+                ruleRepository.save(rule);
+                softDeletedAny = true;
+            }
+        }
+        if (softDeletedAny) {
+            ruleRepository.flush();
+        }
+
+        List<ProjectPriceRule> reconciled = new ArrayList<>(validated.size());
+        int sortOrder = 0;
+        for (ValidatedRule item : validated) {
+            ProjectPriceRule rule = item.existingRule();
+            if (rule == null) {
+                rule = new ProjectPriceRule();
+                rule.setId(snowflakeIdGenerator.nextId());
+                keptIds.add(rule.getId());
+            }
             rule.setProjectId(projectId);
-            rule.setName(name);
-            rule.setMode(mode);
-            rule.setAmount(amount);
-            rule.setRemark(trimToNull(request.remark()));
+            rule.setName(item.name());
+            rule.setMode(item.mode());
+            rule.setAmount(item.amount());
+            rule.setRemark(item.remark());
             rule.setSortOrder(sortOrder++);
             rule.setDeletedFlag(false);
             reconciled.add(rule);
         }
 
-        // 请求未携带的既有规则: 软删除, 保留历史可追溯。
-        Set<Long> keptIds = new HashSet<>();
-        for (ProjectPriceRule rule : reconciled) {
-            keptIds.add(rule.getId());
-        }
-        for (ProjectPriceRule rule : existing) {
-            if (!keptIds.contains(rule.getId())) {
-                rule.setDeletedFlag(true);
-                ruleRepository.save(rule);
-            }
-        }
-
         List<ProjectPriceRule> saved = ruleRepository.saveAll(reconciled);
-        // 记忆的规则已被移除时清理, 避免指向失效规则。
+        // 记忆的规则已被移除时清理, 避免指向失效规则，并同步失效项目选项缓存中的 lastPriceRuleId。
         if (project.getLastPriceRuleId() != null
                 && !keptIds.contains(project.getLastPriceRuleId())) {
             project.setLastPriceRuleId(null);
             projectRepository.save(project);
+            evictProjectOptionsCache(project.getCustomerId());
         }
         return saved.stream().map(ProjectPriceRuleService::toResponse).toList();
     }
 
-    private ProjectPriceRule resolveRule(List<ProjectPriceRule> existing, Long id) {
-        if (id == null) {
-            ProjectPriceRule rule = new ProjectPriceRule();
-            rule.setId(snowflakeIdGenerator.nextId());
-            return rule;
+    private void evictProjectOptionsCache(Long customerId) {
+        if (cacheEvictor == null) {
+            return;
         }
+        if (customerId != null) {
+            cacheEvictor.evict(CacheConfig.CACHE_PROJECT_OPTIONS, ProjectService.optionsCacheKey(customerId));
+        } else {
+            cacheEvictor.evictAll(CacheConfig.CACHE_PROJECT_OPTIONS);
+        }
+    }
+
+    private ProjectPriceRule requireExistingRule(List<ProjectPriceRule> existing, Long id) {
         return existing.stream()
                 .filter(rule -> Objects.equals(rule.getId(), id))
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(ErrorCode.VALIDATION_ERROR,
                         "价格规定不存在: " + id));
+    }
+
+    private record ValidatedRule(ProjectPriceRule existingRule,
+                                 String name,
+                                 String mode,
+                                 BigDecimal amount,
+                                 String remark) {
     }
 
     private static String normalizeMode(String mode) {

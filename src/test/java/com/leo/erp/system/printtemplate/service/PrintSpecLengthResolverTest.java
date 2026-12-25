@@ -90,6 +90,29 @@ class PrintSpecLengthResolverTest {
         assertThat(resolver.apply("HRB400", "9米")).isEqualTo("HRB400");
     }
 
+    @Test
+    void snapshotResolver_shouldQueryCatalogOnlyOnceAcrossBatchItems() {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        LengthSpecCatalog countingCatalog = new LengthSpecCatalog() {
+            @Override
+            public Set<String> activeLengthNames() {
+                return Set.of("9米", "12米");
+            }
+
+            @Override
+            public Map<String, String> activeSpecSuffixMap() {
+                calls.incrementAndGet();
+                return Map.of("12米", "*12");
+            }
+        };
+        var snapshot = new PrintSpecLengthResolver(countingCatalog).snapshotResolver();
+
+        assertThat(snapshot.apply("16", "12米")).isEqualTo("16*12");
+        assertThat(snapshot.apply("18", "12米")).isEqualTo("18*12");
+        assertThat(snapshot.apply("20", "9米")).isEqualTo("20");
+        assertThat(calls.get()).isEqualTo(1);
+    }
+
     private static LengthSpecCatalog catalog(List<String> names, Map<String, String> suffixes) {
         return new LengthSpecCatalog() {
             @Override

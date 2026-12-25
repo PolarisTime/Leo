@@ -38,16 +38,36 @@ class PrintRecordEnricher {
         this.runtimeProperties = runtimeProperties;
     }
 
+    private static final String CHARGE_ITEM_TABLE = "bd_document_charge_item";
+    private static final String TOTAL_CHARGE_AMOUNT_FIELD = "totalChargeAmount";
+
+    boolean needsChargeItems(String moduleKey) {
+        for (JsonNode rule : runtimeProperties.childObjects(runtimeProperties.enrichers(moduleKey))) {
+            String sql = runtimeProperties.text(rule, "sql", "");
+            if (sql.contains(CHARGE_ITEM_TABLE)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void enrich(String moduleKey, Map<String, String> data, List<Map<String, String>> items) {
+        enrich(moduleKey, data, items, null);
+    }
+
+    void enrich(String moduleKey,
+                Map<String, String> data,
+                List<Map<String, String>> items,
+                List<Map<String, Object>> preloadedChargeItems) {
         for (JsonNode rule : runtimeProperties.childObjects(runtimeProperties.enrichers(moduleKey))) {
             String type = runtimeProperties.text(rule, "type", "");
             try {
                 if (TYPE_DATA_LOOKUP.equals(type)) {
-                    applyDataLookup(data, rule);
+                    applyDataLookup(data, rule, preloadedChargeItems);
                 } else if (TYPE_ITEM_LOOKUP_BY_FIELD.equals(type)) {
                     applyItemLookup(data, items, rule);
                 } else if (TYPE_CHARGE_ITEM_SUMMARY.equals(type)) {
-                    applyChargeItemSummary(data, rule);
+                    applyChargeItemSummary(data, rule, preloadedChargeItems);
                 }
             } catch (RuntimeException ex) {
                 // SQL 执行异常升为 WARN：缺字段照常出单会打出不完整单据，必须可发现。
@@ -77,7 +97,9 @@ class PrintRecordEnricher {
         }
     }
 
-    private void applyDataLookup(Map<String, String> data, JsonNode rule) {
+    private void applyDataLookup(Map<String, String> data,
+                                 JsonNode rule,
+                                 List<Map<String, Object>> preloadedChargeItems) {
         String targetField = runtimeProperties.text(rule, "targetField", "");
         if (targetField.isBlank()) {
             return;
@@ -92,6 +114,16 @@ class PrintRecordEnricher {
 
         String sql = runtimeProperties.text(rule, "sql", "");
         assertReadOnlySql(sql);
+        if (preloadedChargeItems != null
+                && TOTAL_CHARGE_AMOUNT_FIELD.equals(targetField)
+                && sql.contains(CHARGE_ITEM_TABLE)) {
+            BigDecimal total = BigDecimal.ZERO;
+            for (Map<String, Object> row : preloadedChargeItems) {
+                total = total.add(toAmount(row.get("amount")));
+            }
+            data.put(targetField, PrintItemFormatting.plainAmount(total));
+            return;
+        }
         if (RESULT_LIST.equals(runtimeProperties.text(rule, "result", ""))) {
             List<String> values = jdbc.queryForList(sql, String.class, arguments);
             if (!values.isEmpty()) {
@@ -110,7 +142,9 @@ class PrintRecordEnricher {
      * 附加费用明细：逐行拼成「名称 金额元（大写…）」，空费用回退为配置文案。
      * 金额大写由 {@link ChineseAmountFormatter} 统一处理，SQL 只负责取名称与金额。
      */
-    private void applyChargeItemSummary(Map<String, String> data, JsonNode rule) {
+    private void applyChargeItemSummary(Map<String, String> data,
+                                        JsonNode rule,
+                                        List<Map<String, Object>> preloadedChargeItems) {
         String targetField = runtimeProperties.text(rule, "targetField", "");
         if (targetField.isBlank()) {
             return;
@@ -121,7 +155,9 @@ class PrintRecordEnricher {
         }
         String sql = runtimeProperties.text(rule, "sql", "");
         assertReadOnlySql(sql);
-        List<Map<String, Object>> rows = jdbc.queryForList(sql, arguments);
+        List<Map<String, Object>> rows = (preloadedChargeItems != null && sql.contains(CHARGE_ITEM_TABLE))
+                ? preloadedChargeItems
+                : jdbc.queryForList(sql, arguments);
         if (rows.isEmpty()) {
             data.put(targetField, runtimeProperties.text(rule, "emptyText", ""));
             return;

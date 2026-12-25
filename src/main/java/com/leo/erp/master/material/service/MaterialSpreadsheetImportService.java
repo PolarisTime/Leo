@@ -49,11 +49,11 @@ public class MaterialSpreadsheetImportService {
     ) {
     }
 
-    @Transactional
     public SpreadsheetImportResult importRows(List<MaterialImportDTO> rows) {
-        MaterialImportProcessor.ImportSession session = importProcessor.start(
-                rows.stream().map(this::identity).toList()
-        );
+        if (rows == null || rows.isEmpty()) {
+            return new SpreadsheetImportResult(0, 0, 0, 0, 0, 0, List.of());
+        }
+        MaterialImportProcessor.ImportSession session = startSession(rows);
 
         int createdCount = 0;
         int updatedCount = 0;
@@ -62,7 +62,7 @@ public class MaterialSpreadsheetImportService {
         List<ImportRowTrace> traces = new ArrayList<>(rows.size());
         for (int index = 0; index < rows.size(); index++) {
             int rowNumber = index + 2;
-            // 行级失败只记录并跳过，不中断其余行的导入（与 CSV 导入路径行为一致）。
+            // 行级失败只记录并跳过，不中断其余行的导入（每行落库走独立事务，避免 PG 25P02 污染后续行）。
             try {
                 MaterialImportData importData = toImportData(rows.get(index), rowNumber);
                 MaterialImportProcessor.ImportRowResult result = importProcessor.importRow(
@@ -88,7 +88,9 @@ public class MaterialSpreadsheetImportService {
             }
         }
         int successCount = createdCount + updatedCount;
-        materialDictionaryCache.evictAll();
+        if (successCount > 0) {
+            materialDictionaryCache.evictAll();
+        }
         return new SpreadsheetImportResult(
                 rows.size(), successCount, createdCount, updatedCount, skippedCount, failCount,
                 List.copyOf(traces)
@@ -97,9 +99,10 @@ public class MaterialSpreadsheetImportService {
 
     @Transactional(readOnly = true)
     public MaterialImportPreviewResult previewRows(List<MaterialImportDTO> rows) {
-        MaterialImportProcessor.ImportSession session = importProcessor.start(
-                rows.stream().map(this::identity).toList()
-        );
+        if (rows == null || rows.isEmpty()) {
+            return new MaterialImportPreviewResult(0, 0, 0, 0, 0, List.of());
+        }
+        MaterialImportProcessor.ImportSession session = startSession(rows);
 
         int createdCount = 0;
         int updatedCount = 0;
@@ -147,8 +150,31 @@ public class MaterialSpreadsheetImportService {
                 rows.size(), createdCount, updatedCount, skippedCount, failCount, List.copyOf(results));
     }
 
-    private MaterialIdentityService.Identity identity(MaterialImportDTO row) {
-        return importProcessor.identity(row.brand(), row.material(), row.spec(), row.length());
+    private MaterialImportProcessor.ImportSession startSession(List<MaterialImportDTO> rows) {
+        List<MaterialIdentityService.Identity> identities = new ArrayList<>(rows.size());
+        List<String> materialCodes = new ArrayList<>();
+        List<String> categories = new ArrayList<>();
+        for (MaterialImportDTO row : rows) {
+            boolean expense = isExpense(row);
+            identities.add(importProcessor.identity(
+                    expense ? "" : row.brand(),
+                    row.material(),
+                    expense ? "" : row.spec(),
+                    expense ? "" : row.length()
+            ));
+            if (row.materialCode() != null && !row.materialCode().isBlank()) {
+                materialCodes.add(row.materialCode());
+            }
+            if (!expense && row.category() != null && !row.category().isBlank()) {
+                categories.add(row.category());
+            }
+        }
+        return importProcessor.start(identities, materialCodes, categories);
+    }
+
+    private boolean isExpense(MaterialImportDTO row) {
+        return MaterialImportData.TYPE_EXPENSE.equals(
+                row.materialType() == null ? "" : row.materialType().trim());
     }
 
     private MaterialImportData toImportData(MaterialImportDTO row, int rowNumber) {

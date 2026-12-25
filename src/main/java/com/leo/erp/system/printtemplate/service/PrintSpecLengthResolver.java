@@ -35,16 +35,37 @@ public class PrintSpecLengthResolver implements PrintSpecLengthQuery {
     }
 
     /**
+     * 为单次打印批量行预加载一次定尺后缀映射，避免逐行触发缓存/Redis 查询。
+     */
+    public java.util.function.BiFunction<String, String, String> snapshotResolver() {
+        Map<String, String> suffixByLength = lengthSpecCatalog.activeSpecSuffixMap();
+        boolean legacyFallback = suffixByLength.isEmpty() && lengthSpecCatalog.activeLengthNames().isEmpty();
+        return (spec, length) -> applyWithSnapshot(spec, length, suffixByLength, legacyFallback);
+    }
+
+    /**
      * 按定尺后缀拼接规格：spec 为空时原样返回空串；定尺没有后缀、或规格已经以该后缀结尾时不重复追加。
      */
     public String apply(String spec, String length) {
+        String safeSpec = spec == null ? "" : spec.trim();
+        if (safeSpec.isEmpty()) {
+            return safeSpec;
+        }
+        Map<String, String> suffixByLength = lengthSpecCatalog.activeSpecSuffixMap();
+        boolean legacyFallback = suffixByLength.isEmpty() && lengthSpecCatalog.activeLengthNames().isEmpty();
+        return applyWithSnapshot(safeSpec, length, suffixByLength, legacyFallback);
+    }
+
+    private String applyWithSnapshot(String spec,
+                                     String length,
+                                     Map<String, String> suffixByLength,
+                                     boolean legacyFallback) {
         String safeSpec = spec == null ? "" : spec.trim();
         String safeLength = length == null ? "" : length.trim();
         if (safeSpec.isEmpty()) {
             return safeSpec;
         }
-        Map<String, String> suffixByLength = lengthSpecCatalog.activeSpecSuffixMap();
-        if (suffixByLength.isEmpty() && lengthSpecCatalog.activeLengthNames().isEmpty()) {
+        if (legacyFallback) {
             return appendLegacySuffix(safeSpec, safeLength);
         }
         String suffix = resolveSuffix(suffixByLength, safeLength);

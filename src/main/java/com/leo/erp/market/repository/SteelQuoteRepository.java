@@ -45,4 +45,8 @@ public interface SteelQuoteRepository extends JpaRepository<SteelQuote, Long>,
     Optional<SteelQuote> findBySourceAndMarketAndQuoteDateAndPeriodAndBreedAndSpecAndMaterialAndFactory(
             String source, String market, LocalDate quoteDate, String period, String breed, String spec,
             String material, String factory);
+
+    /** 含软删批量预加载同日同时段行情, 用于批量 upsert 避免逐行 SELECT 与软删唯一键冲突。 */
+    List<SteelQuote> findBySourceAndMarketAndQuoteDateAndPeriod(
+            String source, String market, LocalDate quoteDate, String period);
 }

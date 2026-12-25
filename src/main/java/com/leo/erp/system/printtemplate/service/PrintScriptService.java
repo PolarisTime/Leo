@@ -1,19 +1,20 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.leo.erp.system.printtemplate.api.PrintItemSplitter;
-
-import com.leo.erp.common.support.PrecisionConstants;
-import com.leo.erp.common.support.ModuleKeys;
-import com.leo.erp.attachment.api.AttachmentRecordAccess;
+import com.leo.erp.common.api.ApiVersion;
 import com.leo.erp.common.api.PageQuery;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
+import com.leo.erp.common.support.ModuleKeys;
+import com.leo.erp.common.support.PrecisionConstants;
+import com.leo.erp.system.printtemplate.api.PrintItemSplitter;
 import com.leo.erp.system.printtemplate.domain.entity.PrintTemplate;
 import com.leo.erp.system.printtemplate.repository.PrintTemplateRepository;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -23,7 +24,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 
+@Slf4j
 @Service
 public class PrintScriptService {
 
@@ -38,7 +41,6 @@ public class PrintScriptService {
     private final PrintRecordEnricher recordEnricher;
     private final PrintRecordLayoutPreparer layoutPreparer;
     private final PrintLayoutLodopRenderer layoutLodopRenderer;
-    private final AttachmentRecordAccess recordAccessService;
     private final PrintRuntimeProperties runtimeProperties;
     private final PrintRecordAuthorization recordAuthorization;
     private final PrintSpecLengthResolver specLengthResolver;
@@ -50,7 +52,6 @@ public class PrintScriptService {
             PrintRecordEnricher recordEnricher,
             PrintRecordLayoutPreparer layoutPreparer,
             PrintLayoutLodopRenderer layoutLodopRenderer,
-            AttachmentRecordAccess recordAccessService,
             PrintRuntimeProperties runtimeProperties,
             PrintRecordAuthorization recordAuthorization,
             PrintSpecLengthResolver specLengthResolver,
@@ -61,7 +62,6 @@ public class PrintScriptService {
         this.recordEnricher = recordEnricher;
         this.layoutPreparer = layoutPreparer;
         this.layoutLodopRenderer = layoutLodopRenderer;
-        this.recordAccessService = recordAccessService;
         this.runtimeProperties = runtimeProperties;
         this.recordAuthorization = recordAuthorization;
         this.specLengthResolver = specLengthResolver;
@@ -69,11 +69,24 @@ public class PrintScriptService {
     }
 
     /** Load record + items from DB, return raw template + data for frontend rendering. */
+    @Transactional(readOnly = true)
     public Map<String, Object> generateFromRecord(String templateId, String moduleKey, Long recordId) {
-        return generateFromRecord(templateId, moduleKey, recordId, PrintRenderOptions.defaults());
+        return generateFromRecord(templateId, moduleKey, recordId, PrintRenderOptions.defaults(), null);
     }
 
+    @Transactional(readOnly = true)
     public Map<String, Object> generateFromRecord(String templateId, String moduleKey, Long recordId, PrintRenderOptions options) {
+        return generateFromRecord(templateId, moduleKey, recordId, options, null);
+    }
+
+    @Transactional(readOnly = true)
+    Map<String, Object> generateFromRecord(
+            String templateId,
+            String moduleKey,
+            Long recordId,
+            PrintRenderOptions options,
+            PrintOutput.Kind expectedKind
+    ) {
         PrintTemplate template = templateRepository.findByIdAndDeletedFlagFalse(parseTemplateId(templateId))
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "打印模板不存在"));
         if (!"ACTIVE".equals(template.getStatus())) {
@@ -86,12 +99,19 @@ public class PrintScriptService {
         // 全局打印权限不区分模块: 必须再校验被打印模块的读取权限, 否则可借打印读取无权模块的数据。
         recordAuthorization.requireReadable(moduleKey);
         dataProvider.requireSupported(moduleKey);
+        // 在读取单据与渲染 PDF 之前校验模板表示类型，避免 406 路径空耗查询与 PDF 渲染开销。
+        assertExpectedKind(template, expectedKind);
         // loadRecord 内部一次查询完成存在性校验与数据加载，记录不存在时抛 NOT_FOUND
         PrintRecordData recordData = dataProvider.loadRecord(moduleKey, recordId);
         Map<String, String> data = recordData.data();
         List<Map<String, String>> items = recordData.items();
 
-        recordEnricher.enrich(moduleKey, data, items);
+        List<Map<String, Object>> preloadedChargeItems = null;
+        if (recordEnricher.needsChargeItems(moduleKey)
+                || chargeRowPreparer.needsChargeRows(template.getTemplateHtml())) {
+            preloadedChargeItems = loadChargeItemsSafely(moduleKey, recordId);
+        }
+        recordEnricher.enrich(moduleKey, data, items, preloadedChargeItems);
         assertTemplateMatchesSettlementCompany(template, data);
         items = applyItemSelection(items, options);
         items = applyItemOrder(items, options);
@@ -106,7 +126,8 @@ public class PrintScriptService {
         items = PrintItemSplitter.splitItems(
                 items, options == null ? null : options.splitPieceCount(), splitItemIds);
         // 附加费用行必须排在合并/拆分之后追加：费用行没有货物明细字段，不能参与合并、拆分与合计。
-        items = chargeRowPreparer.appendChargeRows(moduleKey, recordId, template.getTemplateHtml(), items);
+        items = chargeRowPreparer.appendChargeRows(
+                moduleKey, recordId, template.getTemplateHtml(), items, preloadedChargeItems);
         items = layoutPreparer.prepare(moduleKey, template.getTemplateName(), template.getTemplateHtml(), data, items);
         if (FREIGHT_STATEMENT_MODULE.equals(moduleKey)
                 && PDF_FORM_TEMPLATE_TYPE.equals(template.getTemplateType())) {
@@ -126,6 +147,30 @@ public class PrintScriptService {
         result.put("data", data);
         result.put("items", items);
         return result;
+    }
+
+    private void assertExpectedKind(PrintTemplate template, PrintOutput.Kind expectedKind) {
+        if (expectedKind == null) {
+            return;
+        }
+        boolean pdfTemplate = PDF_FORM_TEMPLATE_TYPE.equals(template.getTemplateType());
+        if (expectedKind == PrintOutput.Kind.LODOP_SCRIPT && pdfTemplate) {
+            throw new BusinessException(ErrorCode.NOT_ACCEPTABLE,
+                    "该模板为 PDF 表单，请请求 POST " + ApiVersion.PREFIX + "/print-export-files");
+        }
+        if (expectedKind == PrintOutput.Kind.PDF && !pdfTemplate) {
+            throw new BusinessException(ErrorCode.NOT_ACCEPTABLE,
+                    "该模板为套打脚本，请请求 POST " + ApiVersion.PREFIX + "/print-exports");
+        }
+    }
+
+    private List<Map<String, Object>> loadChargeItemsSafely(String moduleKey, Long recordId) {
+        try {
+            return chargeRowPreparer.loadChargeItems(moduleKey, recordId);
+        } catch (RuntimeException ex) {
+            log.warn("打印附加费用预加载失败, moduleKey={}, recordId={}", moduleKey, recordId, ex);
+            return null;
+        }
     }
 
     private boolean shouldMergeEquivalentItems(
@@ -227,9 +272,14 @@ public class PrintScriptService {
     }
 
     private List<Map<String, String>> appendLengthToSpec(List<Map<String, String>> items) {
+        if (items.isEmpty()) {
+            return items;
+        }
+        BiFunction<String, String, String> snapshot = specLengthResolver.snapshotResolver();
+        BiFunction<String, String, String> resolver = snapshot != null ? snapshot : specLengthResolver::apply;
         return items.stream().map(item -> {
             Map<String, String> printableItem = new HashMap<>(item);
-            printableItem.put("spec", specLengthResolver.apply(
+            printableItem.put("spec", resolver.apply(
                     PrintItemFormatting.normalizeText(printableItem.get("spec")),
                     PrintItemFormatting.normalizeText(printableItem.get("length"))));
             return printableItem;
@@ -264,6 +314,7 @@ public class PrintScriptService {
         return true;
     }
 
+    @Transactional(readOnly = true)
     public List<PrintRecordItem> listPrintItems(String moduleKey, List<Long> recordIds) {
         // 预览入口同样只校验全局 print-previews:read; 这里补被预览模块的读取权限。
         recordAuthorization.requireReadable(moduleKey);
@@ -271,9 +322,7 @@ public class PrintScriptService {
         if (recordIds == null || recordIds.isEmpty()) {
             return List.of();
         }
-        for (Long recordId : recordIds) {
-            recordAccessService.assertRecordExists(moduleKey, recordId);
-        }
+        dataProvider.assertRecordsExist(moduleKey, recordIds);
         return dataProvider.listPrintItems(moduleKey, recordIds);
     }
 
@@ -281,6 +330,7 @@ public class PrintScriptService {
      * 打印明细分页查询：调用方需提供有上界的 recordIds 集合，服务端在内存中稳定分页，
      * 避免一次返回无边界的大列表。
      */
+    @Transactional(readOnly = true)
     public Page<PrintRecordItem> pagePrintItems(String moduleKey, List<Long> recordIds, PageQuery query) {
         List<PrintRecordItem> all = listPrintItems(moduleKey, recordIds);
         List<PrintRecordItem> sorted = PrintItemSorting.sort(all, query);

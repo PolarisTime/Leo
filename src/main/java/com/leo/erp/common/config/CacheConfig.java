@@ -12,8 +12,10 @@ import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.cache.interceptor.CacheErrorHandler;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.cache.BatchStrategies;
 import org.springframework.data.redis.cache.RedisCacheConfiguration;
 import org.springframework.data.redis.cache.RedisCacheManager;
+import org.springframework.data.redis.cache.RedisCacheWriter;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSerializer;
 import org.springframework.data.redis.serializer.RedisSerializationContext;
@@ -39,6 +41,7 @@ public class CacheConfig implements CachingConfigurer {
      */
     public static final String CACHE_PROJECT_OPTIONS = "project-options";
     public static final String CACHE_KEY_PREFIX = "leo:cache:v4:";
+    static final int CACHE_CLEAR_SCAN_BATCH_SIZE = 256;
     private static final String TYPE_HINT_PROPERTY = "@class";
 
     @Bean
@@ -56,7 +59,12 @@ public class CacheConfig implements CachingConfigurer {
                 serializer
         );
 
-        return RedisCacheManager.builder(connectionFactory)
+        // 禁止默认 BatchStrategies.keys() 在清缓存时发阻塞式 Redis KEYS *，统一走增量 SCAN(256)。
+        RedisCacheWriter cacheWriter = RedisCacheWriter.nonLockingRedisCacheWriter(
+                connectionFactory,
+                BatchStrategies.scan(CACHE_CLEAR_SCAN_BATCH_SIZE)
+        );
+        return RedisCacheManager.builder(cacheWriter)
                 .withCacheConfiguration(CACHE_STATIC, staticConfig)
                 .withCacheConfiguration(CACHE_OPTIONS, optionsConfig)
                 .withCacheConfiguration(CACHE_PROJECT_OPTIONS, optionsConfig)

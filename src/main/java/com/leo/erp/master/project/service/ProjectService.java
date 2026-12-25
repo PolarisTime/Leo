@@ -110,9 +110,28 @@ public class ProjectService implements ProjectQuoteFallbackCommand {
         this.cacheEvictor = cacheEvictor;
     }
 
-    private void evictOptionsCache() {
-        if (cacheEvictor != null) {
+    static String optionsCacheKey(Long customerId) {
+        return PROJECT_OPTIONS_CACHE_KEY + ":" + customerId;
+    }
+
+    private void evictOptionsCache(Long... customerIds) {
+        if (cacheEvictor == null) {
+            return;
+        }
+        if (customerIds == null || customerIds.length == 0) {
             cacheEvictor.evictAll(CacheConfig.CACHE_PROJECT_OPTIONS);
+            return;
+        }
+        java.util.Set<Long> targets = new java.util.LinkedHashSet<>();
+        for (Long customerId : customerIds) {
+            if (customerId == null) {
+                cacheEvictor.evictAll(CacheConfig.CACHE_PROJECT_OPTIONS);
+                return;
+            }
+            targets.add(customerId);
+        }
+        for (Long customerId : targets) {
+            cacheEvictor.evict(CacheConfig.CACHE_PROJECT_OPTIONS, optionsCacheKey(customerId));
         }
     }
 
@@ -132,7 +151,7 @@ public class ProjectService implements ProjectQuoteFallbackCommand {
         apply(entity, normalized);
         Project saved = saveCreatedProject(entity);
         operationLogger.created(entity, entityId);
-        evictOptionsCache();
+        evictOptionsCache(saved.getCustomerId());
         return toResponse(saved);
     }
 
@@ -140,6 +159,7 @@ public class ProjectService implements ProjectQuoteFallbackCommand {
     public ProjectResponse update(Long id, ProjectRequest request) {
         Project entity = requireActiveProject(id);
         String currentName = entity.getProjectName();
+        Long previousCustomerId = entity.getCustomerId();
         ProjectRequest normalized = normalizeUpdateRequest(entity, request);
         requireSettlementCompany(normalized);
         apply(entity, normalized);
@@ -147,10 +167,10 @@ public class ProjectService implements ProjectQuoteFallbackCommand {
         Project saved = projectRepository.save(entity);
         ProjectResponse response = toResponse(saved);
         operationLogger.updated(entity, id);
-        if (!currentName.equals(nextName)) {
+        if (!java.util.Objects.equals(currentName, nextName)) {
             referenceSnapshotSyncService.syncProjectName(id, nextName);
         }
-        evictOptionsCache();
+        evictOptionsCache(previousCustomerId, saved.getCustomerId());
         return response;
     }
 
@@ -168,7 +188,7 @@ public class ProjectService implements ProjectQuoteFallbackCommand {
         entity.setQuoteHrb400eFallback(enabled);
         projectRepository.saveAndFlush(entity);
         operationLogger.updated(entity, projectId);
-        evictOptionsCache();
+        evictOptionsCache(entity.getCustomerId());
     }
 
     @Transactional
@@ -180,7 +200,7 @@ public class ProjectService implements ProjectQuoteFallbackCommand {
         entity.setDeletedFlag(true);
         projectRepository.save(entity);
         operationLogger.deleted(entity, id);
-        evictOptionsCache();
+        evictOptionsCache(entity.getCustomerId());
     }
 
     @Transactional(readOnly = true)

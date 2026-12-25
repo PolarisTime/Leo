@@ -52,6 +52,28 @@ class PrintRecordDataProvider {
                 .toList();
     }
 
+    /** 批量校验记录是否存在且未软删（单次 IN 查询，替代逐条 assertRecordExists）。 */
+    void assertRecordsExist(String moduleKey, List<Long> recordIds) {
+        if (recordIds == null || recordIds.isEmpty()) {
+            return;
+        }
+        PrintRecordSource source = source(moduleKey);
+        java.util.Set<Long> uniqueIds = new java.util.LinkedHashSet<>(recordIds.size());
+        for (Long recordId : recordIds) {
+            if (recordId == null || recordId <= 0) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "缺少业务记录标识");
+            }
+            uniqueIds.add(recordId);
+        }
+        String placeholders = String.join(",", Collections.nCopies(uniqueIds.size(), "?"));
+        String sql = "SELECT id FROM " + source.tableName()
+                + " WHERE deleted_flag = FALSE AND id IN (" + placeholders + ")";
+        List<Long> existingIds = jdbc.queryForList(sql, Long.class, uniqueIds.toArray());
+        if (existingIds == null || existingIds.size() < uniqueIds.size()) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "业务记录不存在");
+        }
+    }
+
     private String recordSql(PrintRecordSource source) {
         return "SELECT " + String.join(", ", source.printColumns())
                 + " FROM " + source.tableName()

@@ -6,7 +6,11 @@ import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.master.material.repository.MaterialCategoryRepository;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 商品类别与分类主数据的一致性校验。
@@ -38,15 +42,54 @@ class MaterialCategoryGuard {
      * 避免同一字段在两张表间出现两套匹配规则。</p>
      */
     String requireActive(String categoryName) {
-        if (categoryName == null || categoryName.isBlank()) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "类别不能为空");
-        }
-        String normalized = categoryName.trim();
+        String normalized = normalizeCategoryName(categoryName);
         return repository.findByCategoryNameInAndDeletedFlagFalse(List.of(normalized)).stream()
                 .filter(category -> ACTIVE_STATUS.equals(category.getStatus()))
                 .findFirst()
                 .map(category -> category.getCategoryName())
                 .orElseThrow(() -> new BusinessException(ErrorCode.VALIDATION_ERROR,
                         "类别不存在或未启用: " + normalized));
+    }
+
+    /**
+     * 批量预加载启用状态的规范分类名称集合（单次 IN 查询），供批量导入会话复用避免逐行查库。
+     */
+    Set<String> findActiveNames(Collection<String> categoryNames) {
+        if (categoryNames == null || categoryNames.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String name : categoryNames) {
+            if (name != null && !name.isBlank()) {
+                normalized.add(name.trim());
+            }
+        }
+        if (normalized.isEmpty()) {
+            return Set.of();
+        }
+        return repository.findByCategoryNameInAndDeletedFlagFalse(normalized).stream()
+                .filter(category -> ACTIVE_STATUS.equals(category.getStatus()))
+                .map(category -> category.getCategoryName())
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /** 使用预加载集合校验类别，口径与 {@link #requireActive(String)} 完全一致。 */
+    String requireActive(String categoryName, Set<String> preloadedActiveNames) {
+        if (preloadedActiveNames == null) {
+            return requireActive(categoryName);
+        }
+        String normalized = normalizeCategoryName(categoryName);
+        if (!preloadedActiveNames.contains(normalized)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "类别不存在或未启用: " + normalized);
+        }
+        return normalized;
+    }
+
+    private String normalizeCategoryName(String categoryName) {
+        if (categoryName == null || categoryName.isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "类别不能为空");
+        }
+        return categoryName.trim();
     }
 }

@@ -42,6 +42,8 @@ public interface MaterialRepository extends JpaRepository<Material, Long>, JpaSp
 
     Optional<Material> findByMaterialCode(String materialCode);
 
+    List<Material> findByMaterialCodeIn(Collection<String> materialCodes);
+
     List<Material> findByDeletedFlagFalseOrderByMaterialCodeAsc();
 
     @Query("""

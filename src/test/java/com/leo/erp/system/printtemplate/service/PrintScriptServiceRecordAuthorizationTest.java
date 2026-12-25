@@ -48,9 +48,6 @@ class PrintScriptServiceRecordAuthorizationTest {
     private PrintLayoutLodopRenderer layoutLodopRenderer;
 
     @Mock
-    private com.leo.erp.attachment.api.AttachmentRecordAccess recordAccessService;
-
-    @Mock
     private PrintRuntimeProperties runtimeProperties;
 
     @Mock
@@ -69,7 +66,7 @@ class PrintScriptServiceRecordAuthorizationTest {
         );
         printScriptService = new PrintScriptService(
                 templateRepository, dataProvider, recordEnricher, layoutPreparer,
-                layoutLodopRenderer, recordAccessService, runtimeProperties, authorization,
+                layoutLodopRenderer, runtimeProperties, authorization,
                 specLengthResolver, chargeRowPreparer);
     }
 
@@ -83,7 +80,7 @@ class PrintScriptServiceRecordAuthorizationTest {
 
         // 授权失败时不得触碰数据源：越权请求不能读取到任何记录数据
         verify(dataProvider, never()).listPrintItems(anyString(), org.mockito.ArgumentMatchers.anyList());
-        verifyNoInteractions(recordAccessService);
+        verifyNoInteractions(dataProvider);
     }
 
     @Test
@@ -104,6 +101,7 @@ class PrintScriptServiceRecordAuthorizationTest {
         assertThat(printScriptService.listPrintItems("sales-order", List.of(1L))).isEmpty();
 
         verify(permissionChecker).require(PermissionCodes.SALES_ORDERS_READ);
+        verify(dataProvider).assertRecordsExist("sales-order", List.of(1L));
         verify(dataProvider).listPrintItems("sales-order", List.of(1L));
     }
 }

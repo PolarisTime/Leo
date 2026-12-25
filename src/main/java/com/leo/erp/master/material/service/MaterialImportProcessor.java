@@ -11,13 +11,23 @@ import com.leo.erp.master.material.domain.MaterialSnapshot;
 import com.leo.erp.master.material.domain.MaterialTypes;
 import com.leo.erp.master.material.domain.entity.Material;
 import com.leo.erp.master.material.repository.MaterialRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
 
 @Service
 class MaterialImportProcessor {
@@ -31,6 +41,8 @@ class MaterialImportProcessor {
     private final MaterialHistoryRecorder historyRecorder;
     private final MaterialCategoryGuard categoryGuard;
     private final MaterialLengthGuard lengthGuard;
+    private final TransactionTemplate readOnlyTransactionTemplate;
+    private final TransactionTemplate rowWriteTransactionTemplate;
 
     MaterialImportProcessor(MaterialRepository materialRepository,
                             SnowflakeIdGenerator idGenerator,
@@ -38,25 +50,66 @@ class MaterialImportProcessor {
                             MaterialHistoryRecorder historyRecorder,
                             MaterialCategoryGuard categoryGuard,
                             MaterialLengthGuard lengthGuard) {
+        this(materialRepository, idGenerator, identityService, historyRecorder,
+                categoryGuard, lengthGuard, null);
+    }
+
+    @Autowired
+    MaterialImportProcessor(MaterialRepository materialRepository,
+                            SnowflakeIdGenerator idGenerator,
+                            MaterialIdentityService identityService,
+                            MaterialHistoryRecorder historyRecorder,
+                            MaterialCategoryGuard categoryGuard,
+                            MaterialLengthGuard lengthGuard,
+                            PlatformTransactionManager transactionManager) {
         this.materialRepository = materialRepository;
         this.idGenerator = idGenerator;
         this.identityService = identityService;
         this.historyRecorder = historyRecorder;
         this.categoryGuard = categoryGuard;
         this.lengthGuard = lengthGuard;
+        this.readOnlyTransactionTemplate = createTransactionTemplate(
+                transactionManager, TransactionDefinition.PROPAGATION_REQUIRED, true);
+        // 每行落库走独立事务(REQUIRES_NEW): 单行触发 DB 约束异常时仅回滚该行并释放受损的
+        // Hibernate Session / PostgreSQL 事务, 绝不会把整批事务打成 PG 25P02 污染状态。
+        this.rowWriteTransactionTemplate = createTransactionTemplate(
+                transactionManager, TransactionDefinition.PROPAGATION_REQUIRES_NEW, false);
     }
 
     ImportSession start(Collection<MaterialIdentityService.Identity> identities) {
         // 一次导入生成一个批次号，用于写入历史并在需要时按批次回滚。
         String batchNo = String.valueOf(idGenerator.nextId());
-        return new ImportSession(identityService.activeIndex(identities), batchNo);
+        return executeReadOnly(() -> new ImportSession(
+                identityService.activeIndex(identities),
+                new LinkedHashMap<>(),
+                false,
+                null,
+                lengthGuard.loadActiveLengthNames(),
+                batchNo
+        ));
+    }
+
+    /**
+     * 批量导入会话启动：循环前一次性预加载身份索引、商品编码映射、启用分类集合与启用定尺集合，
+     * 避免逐行触发 N+1 数据库与 Redis 查询。
+     */
+    ImportSession start(Collection<MaterialIdentityService.Identity> identities,
+                        Collection<String> materialCodes,
+                        Collection<String> categoryNames) {
+        String batchNo = String.valueOf(idGenerator.nextId());
+        return executeReadOnly(() -> new ImportSession(
+                identityService.activeIndex(identities),
+                preloadMaterialsByCode(materialCodes),
+                true,
+                categoryGuard.findActiveNames(categoryNames),
+                lengthGuard.loadActiveLengthNames(),
+                batchNo
+        ));
     }
 
     ImportRowResult importRow(ImportSession session, MaterialImportData data, int rowNumber) {
         String providedMaterialCode = normalizeText(data.materialCode());
-        Optional<Material> materialByCode = providedMaterialCode.isBlank()
-                ? Optional.empty()
-                : materialRepository.findByMaterialCode(providedMaterialCode);
+        Optional<Material> materialByCode = findByMaterialCode(session, providedMaterialCode);
         MaterialIdentityService.Identity identity = identityService.identity(data);
         // 商品编码或身份（品牌、材质、规格、长度）命中已有商品时按更新处理，导入即批量维护主数据。
         Material material = materialByCode.orElse(session.identityIndex().get(identity));
@@ -69,20 +122,36 @@ class MaterialImportProcessor {
             material = newMaterial();
         }
         MaterialIdentityService.Identity previousIdentity = identityService.identity(material);
+        String previousCode = material.getMaterialCode();
+        boolean previousDeletedFlag = material.isDeletedFlag();
         MaterialSnapshot before = exists ? MaterialSnapshot.of(material) : null;
         identityService.validateImport(material, identity, session.identityIndex(), rowNumber);
+        // 所有可前置的内存/预加载校验都在开启写事务之前完成，减少无效事务开销。
+        String resolvedCategory = validateAndResolveCategory(session, material, data);
         material.setDeletedFlag(false);
-        apply(material, data);
+        applyValidated(material, data, resolvedCategory);
+
+        Material target = material;
+        Material persisted;
         try {
-            materialRepository.save(material);
+            persisted = executeRowWrite(() -> {
+                Material saved = materialRepository.save(target);
+                Material effective = saved != null ? saved : target;
+                historyRecorder.record(effective.getId(), MaterialHistoryRecorder.SOURCE_IMPORT,
+                        exists ? MaterialHistoryRecorder.TYPE_UPDATED : MaterialHistoryRecorder.TYPE_CREATED,
+                        before, MaterialSnapshot.of(effective), session.batchNo(), null);
+                return effective;
+            });
         } catch (DataIntegrityViolationException exception) {
+            restoreOnFailure(target, exists, before, previousDeletedFlag);
             throw identityService.mapViolation(exception, ErrorCode.VALIDATION_ERROR, rowNumber);
+        } catch (RuntimeException exception) {
+            restoreOnFailure(target, exists, before, previousDeletedFlag);
+            throw exception;
         }
-        identityService.registerImport(session.identityIndex(), previousIdentity, identity, material);
-        historyRecorder.record(material.getId(), MaterialHistoryRecorder.SOURCE_IMPORT,
-                exists ? MaterialHistoryRecorder.TYPE_UPDATED : MaterialHistoryRecorder.TYPE_CREATED,
-                before, MaterialSnapshot.of(material), session.batchNo(), null);
-        return new ImportRowResult(exists ? ImportOutcome.UPDATED : ImportOutcome.CREATED, material);
+        identityService.registerImport(session.identityIndex(), previousIdentity, identity, persisted);
+        registerMaterialCode(session.materialByCodeIndex(), previousCode, persisted);
+        return new ImportRowResult(exists ? ImportOutcome.UPDATED : ImportOutcome.CREATED, persisted);
     }
 
     /**
@@ -91,9 +160,7 @@ class MaterialImportProcessor {
      */
     MaterialPreview previewRow(ImportSession session, MaterialImportData data, int rowNumber) {
         String providedMaterialCode = normalizeText(data.materialCode());
-        Optional<Material> materialByCode = providedMaterialCode.isBlank()
-                ? Optional.empty()
-                : materialRepository.findByMaterialCode(providedMaterialCode);
+        Optional<Material> materialByCode = findByMaterialCode(session, providedMaterialCode);
         MaterialIdentityService.Identity identity = identityService.identity(data);
         Material existing = materialByCode.orElse(session.identityIndex().get(identity));
         if (identityService.isExactImportMatch(existing, data, materialByCode.isPresent())) {
@@ -109,10 +176,13 @@ class MaterialImportProcessor {
             working.setId(idGenerator.nextId());
         }
         MaterialIdentityService.Identity previousIdentity = identityService.identity(working);
+        String previousCode = working.getMaterialCode();
         identityService.validateImport(working, identity, session.identityIndex(), rowNumber);
+        String resolvedCategory = validateAndResolveCategory(session, working, data);
         working.setDeletedFlag(false);
-        apply(working, data);
+        applyValidated(working, data, resolvedCategory);
         identityService.registerImport(session.identityIndex(), previousIdentity, identity, working);
+        registerMaterialCode(session.materialByCodeIndex(), previousCode, working);
         return new MaterialPreview(
                 exists ? ImportOutcome.UPDATED : ImportOutcome.CREATED,
                 exists ? MaterialSnapshot.of(existing) : null,
@@ -129,6 +199,63 @@ class MaterialImportProcessor {
         return identityService.identity(brand, material, spec, length);
     }
 
+    private Map<String, Material> preloadMaterialsByCode(Collection<String> materialCodes) {
+        Map<String, Material> index = new LinkedHashMap<>();
+        if (materialCodes == null || materialCodes.isEmpty()) {
+            return index;
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String code : materialCodes) {
+            String trimmed = normalizeText(code);
+            if (!trimmed.isEmpty()) {
+                normalized.add(trimmed);
+            }
+        }
+        if (normalized.isEmpty()) {
+            return index;
+        }
+        List<Material> loaded = materialRepository.findByMaterialCodeIn(normalized);
+        if (loaded != null) {
+            for (Material material : loaded) {
+                String code = normalizeText(material.getMaterialCode());
+                if (!code.isEmpty()) {
+                    index.putIfAbsent(code, material);
+                }
+            }
+        }
+        return index;
+    }
+
+    private Optional<Material> findByMaterialCode(ImportSession session, String providedMaterialCode) {
+        if (providedMaterialCode.isBlank()) {
+            return Optional.empty();
+        }
+        Material cached = session.materialByCodeIndex().get(providedMaterialCode);
+        if (cached != null) {
+            return Optional.of(cached);
+        }
+        if (session.codesPreloaded()) {
+            return Optional.empty();
+        }
+        Optional<Material> loaded = materialRepository.findByMaterialCode(providedMaterialCode);
+        loaded.ifPresent(material -> session.materialByCodeIndex().put(providedMaterialCode, material));
+        return loaded;
+    }
+
+    private void registerMaterialCode(Map<String, Material> codeIndex, String previousCode, Material material) {
+        String normalizedPrevious = normalizeText(previousCode);
+        String normalizedCurrent = normalizeText(material.getMaterialCode());
+        if (!normalizedPrevious.isEmpty() && !normalizedPrevious.equals(normalizedCurrent)) {
+            Material mapped = codeIndex.get(normalizedPrevious);
+            if (mapped != null && Objects.equals(mapped.getId(), material.getId())) {
+                codeIndex.remove(normalizedPrevious);
+            }
+        }
+        if (!normalizedCurrent.isEmpty()) {
+            codeIndex.put(normalizedCurrent, material);
+        }
+    }
+
     private Material newMaterial() {
         Material material = new Material();
         material.setId(idGenerator.nextId());
@@ -137,23 +264,27 @@ class MaterialImportProcessor {
         return material;
     }
 
+    private String validateAndResolveCategory(ImportSession session, Material material, MaterialImportData data) {
+        // 长度校验与手工保存同一口径；这里是逐行调用, 抛出的 VALIDATION_ERROR 由导入服务
+        // 捕获成「该行失败」而不是整体异常(见 MaterialCsvImportService.importRow)。
+        lengthGuard.validate(data.materialType(), data.length(), material.getLength(), session.activeLengthNames());
+        // 类别校验与手工保存同一口径: 物理商品的类别必须存在于分类主数据,
+        // 否则分类上的业务开关(如采购是否需过磅)会因名称拼错而静默失效。
+        // 附加费用类不走分类主数据, 其类别固定为常量, 与 MaterialService.applyExpense 一致。
+        return data.isExpense()
+                ? MaterialTypes.EXPENSE_CATEGORY
+                : categoryGuard.requireActive(data.category(), session.activeCategories());
+    }
+
     /**
      * 导入只维护商品属性，<b>不触碰 status</b>：命中已有商品（含已禁用商品）时保持其当前状态，
      * 既不会把禁用商品改回正常，也不会把正常商品改成禁用。
      */
-    private void apply(Material material, MaterialImportData data) {
-        // 长度校验与手工保存同一口径；这里是逐行调用, 抛出的 VALIDATION_ERROR 由导入服务
-        // 捕获成「该行失败」而不是整体异常(见 MaterialCsvImportService.importRow)。
-        lengthGuard.validate(data.materialType(), data.length(), material.getLength());
+    private void applyValidated(Material material, MaterialImportData data, String resolvedCategory) {
         material.setMaterialCode(resolveMaterialCode(material.getMaterialCode(), material.getId()));
         material.setBrand(data.brand());
         material.setMaterial(data.material());
-        // 类别校验与手工保存同一口径: 物理商品的类别必须存在于分类主数据,
-        // 否则分类上的业务开关(如采购是否需过磅)会因名称拼错而静默失效。
-        // 附加费用类不走分类主数据, 其类别固定为常量, 与 MaterialService.applyExpense 一致。
-        material.setCategory(data.isExpense()
-                ? MaterialTypes.EXPENSE_CATEGORY
-                : categoryGuard.requireActive(data.category()));
+        material.setCategory(resolvedCategory);
         material.setSpec(data.spec());
         material.setLength(data.length());
         material.setUnit(data.unit());
@@ -165,6 +296,39 @@ class MaterialImportProcessor {
         material.setMaterialType(data.isExpense()
                 ? MaterialImportData.TYPE_EXPENSE
                 : MaterialImportData.TYPE_PHYSICAL);
+    }
+
+    private void restoreOnFailure(Material target, boolean exists, MaterialSnapshot before, boolean previousDeletedFlag) {
+        if (exists && before != null) {
+            before.applyTo(target);
+            target.setDeletedFlag(previousDeletedFlag);
+        }
+    }
+
+    private <T> T executeReadOnly(Supplier<T> action) {
+        if (readOnlyTransactionTemplate == null) {
+            return action.get();
+        }
+        return readOnlyTransactionTemplate.execute(status -> action.get());
+    }
+
+    private <T> T executeRowWrite(Supplier<T> action) {
+        if (rowWriteTransactionTemplate == null) {
+            return action.get();
+        }
+        return rowWriteTransactionTemplate.execute(status -> action.get());
+    }
+
+    private static TransactionTemplate createTransactionTemplate(PlatformTransactionManager transactionManager,
+                                                                 int propagation,
+                                                                 boolean readOnly) {
+        if (transactionManager == null) {
+            return null;
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(propagation);
+        template.setReadOnly(readOnly);
+        return template;
     }
 
     private String resolveMaterialCode(String currentCode, Long materialId) {
@@ -181,7 +345,12 @@ class MaterialImportProcessor {
         return value == null ? "" : value.trim();
     }
 
-    record ImportSession(Map<MaterialIdentityService.Identity, Material> identityIndex, String batchNo) {
+    record ImportSession(Map<MaterialIdentityService.Identity, Material> identityIndex,
+                         Map<String, Material> materialByCodeIndex,
+                         boolean codesPreloaded,
+                         Set<String> activeCategories,
+                         Set<String> activeLengthNames,
+                         String batchNo) {
     }
 
     record ImportRowResult(ImportOutcome outcome, Material material) {

@@ -81,4 +81,42 @@ class PrintRecordDataProviderTest {
             assertThat(item.sourceFreightBillTotalFreight()).isEqualTo("2200.00");
         });
     }
+
+    @Test
+    void assertRecordsExist_shouldValidateAllIdsInSingleBatchQuery() {
+        when(jdbc.queryForList(anyString(), org.mockito.ArgumentMatchers.eq(Long.class), any(Object[].class)))
+                .thenReturn(List.of(10L, 20L, 30L));
+
+        provider.assertRecordsExist("sales-order", List.of(10L, 20L, 30L, 20L));
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, org.mockito.Mockito.times(1))
+                .queryForList(sql.capture(), org.mockito.ArgumentMatchers.eq(Long.class), any(Object[].class));
+        assertThat(sql.getValue())
+                .contains("FROM so_sales_order")
+                .contains("deleted_flag = FALSE")
+                .contains("id IN (?,?,?)");
+    }
+
+    @Test
+    void assertRecordsExist_shouldThrowNotFoundWhenAnyRecordMissing() {
+        when(jdbc.queryForList(anyString(), org.mockito.ArgumentMatchers.eq(Long.class), any(Object[].class)))
+                .thenReturn(List.of(10L));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        provider.assertRecordsExist("sales-order", List.of(10L, 99L)))
+                .isInstanceOf(com.leo.erp.common.error.BusinessException.class)
+                .extracting(ex -> ((com.leo.erp.common.error.BusinessException) ex).getErrorCode())
+                .isEqualTo(com.leo.erp.common.error.ErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    void assertRecordsExist_shouldRejectInvalidRecordIdBeforeQuery() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        provider.assertRecordsExist("sales-order", List.of(10L, 0L)))
+                .isInstanceOf(com.leo.erp.common.error.BusinessException.class)
+                .extracting(ex -> ((com.leo.erp.common.error.BusinessException) ex).getErrorCode())
+                .isEqualTo(com.leo.erp.common.error.ErrorCode.VALIDATION_ERROR);
+        org.mockito.Mockito.verifyNoInteractions(jdbc);
+    }
 }

@@ -65,14 +65,19 @@ class MysteelFetcherTest {
     }
 
     private HttpServer server;
+    private java.util.concurrent.ExecutorService serverExecutor;
     private Script script;
     private final AtomicReference<String> lastReferer = new AtomicReference<>();
     private final AtomicReference<String> lastCookie = new AtomicReference<>();
+    private final AtomicInteger loginCalls = new AtomicInteger();
 
     @BeforeEach
     void startServer() throws IOException {
         script = new Script();
+        loginCalls.set(0);
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        serverExecutor = java.util.concurrent.Executors.newCachedThreadPool();
+        server.setExecutor(serverExecutor);
         server.createContext("/page", exchange -> {
             lastReferer.set(exchange.getRequestHeaders().getFirst("Referer"));
             lastCookie.set(exchange.getRequestHeaders().getFirst("Cookie"));
@@ -83,6 +88,12 @@ class MysteelFetcherTest {
             exchange.close();
         });
         server.createContext("/loginJson.jsp", exchange -> {
+            loginCalls.incrementAndGet();
+            try {
+                Thread.sleep(40);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
             byte[] body = "loginJsn({\"result\":\"success\"})".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Set-Cookie", "_login_token=token-1; Path=/");
             exchange.sendResponseHeaders(200, body.length);
@@ -102,6 +113,7 @@ class MysteelFetcherTest {
     @AfterEach
     void stopServer() {
         server.stop(0);
+        serverExecutor.shutdownNow();
     }
 
     private String baseUrl() {
@@ -186,13 +198,50 @@ class MysteelFetcherTest {
     void Cookie失效时使用账号密码自动登录并重试() {
         script.then(200, LOGIN_PAGE_HTML).then(200, PRICE_PAGE_HTML);
 
-        String html = fetcherWithLogin(1).fetch(url(), "行情文章");
+        try (MysteelFetcher fetcher = fetcherWithLogin(1)) {
+            String html = fetcher.fetch(url(), "行情文章");
 
-        assertThat(html).contains("marketTable");
-        assertThat(lastCookie.get())
-                .contains("_login_token=token-1")
-                .contains("_MSPASS_SESSION=session-1");
-        assertThat(script.calls.get()).isEqualTo(2);
+            assertThat(html).contains("marketTable");
+            assertThat(lastCookie.get())
+                    .contains("_login_token=token-1")
+                    .contains("_MSPASS_SESSION=session-1");
+            assertThat(script.calls.get()).isEqualTo(2);
+            assertThat(loginCalls.get()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void 并发遇到登录占位页时双重检查只登录一次() throws Exception {
+        // 使用独立路径按 Cookie 是否有效返回，模拟两个并发线程同时拿到旧 Cookie 的登录占位页
+        java.util.concurrent.CountDownLatch bothSawLoginPage = new java.util.concurrent.CountDownLatch(2);
+        server.createContext("/concurrent-page", exchange -> {
+            String cookie = exchange.getRequestHeaders().getFirst("Cookie");
+            boolean authenticated = cookie != null && cookie.contains("_MSPASS_SESSION=session-1");
+            String bodyText = authenticated ? PRICE_PAGE_HTML : LOGIN_PAGE_HTML;
+            if (!authenticated) {
+                bothSawLoginPage.countDown();
+                try {
+                    bothSawLoginPage.await(2, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            byte[] body = bodyText.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+
+        try (MysteelFetcher fetcher = fetcherWithLogin(1);
+             var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            String targetUrl = baseUrl() + "/concurrent-page";
+            var f1 = pool.submit(() -> fetcher.fetch(targetUrl, "行情文章1"));
+            var f2 = pool.submit(() -> fetcher.fetch(targetUrl, "行情文章2"));
+
+            assertThat(f1.get(5, java.util.concurrent.TimeUnit.SECONDS)).contains("data-encrypt-v");
+            assertThat(f2.get(5, java.util.concurrent.TimeUnit.SECONDS)).contains("data-encrypt-v");
+            assertThat(loginCalls.get()).isEqualTo(1);
+        }
     }
 
     @Test

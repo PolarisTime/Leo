@@ -977,6 +977,54 @@ class ProjectServiceTest {
         assertThat(entity.getQuoteDesignatedBrands()).isNull();
     }
 
+    @Test
+    void update_evictsTargetedCustomerOptionCacheKeysWhenCustomerIdsPresent() {
+        com.leo.erp.common.cache.AfterCommitCacheEvictor cacheEvictor =
+                org.mockito.Mockito.mock(com.leo.erp.common.cache.AfterCommitCacheEvictor.class);
+        ProjectService service = service();
+        service.setCacheEvictor(cacheEvictor);
+
+        Project entity = new Project();
+        entity.setId(5L);
+        entity.setProjectName("项目A");
+        entity.setProjectCode("P001");
+        entity.setCustomerId(7L);
+        when(projectRepository.findByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
+        when(customerRepository.findByIdAndDeletedFlagFalse(8L))
+                .thenReturn(Optional.of(customer(8L, "C008")));
+        when(codeIssuanceService.resolve("project", "P001", "111")).thenReturn("P001");
+        when(projectRepository.save(entity)).thenReturn(entity);
+
+        service.update(5L, request(8L, "C008"));
+
+        verify(cacheEvictor).evict(CacheConfig.CACHE_PROJECT_OPTIONS, ProjectService.optionsCacheKey(7L));
+        verify(cacheEvictor).evict(CacheConfig.CACHE_PROJECT_OPTIONS, ProjectService.optionsCacheKey(8L));
+        verify(cacheEvictor, never()).evictAll(CacheConfig.CACHE_PROJECT_OPTIONS);
+    }
+
+    @Test
+    void update_fallsBackToEvictAllWhenPreviousCustomerIdNull() {
+        com.leo.erp.common.cache.AfterCommitCacheEvictor cacheEvictor =
+                org.mockito.Mockito.mock(com.leo.erp.common.cache.AfterCommitCacheEvictor.class);
+        ProjectService service = service();
+        service.setCacheEvictor(cacheEvictor);
+
+        Project entity = new Project();
+        entity.setId(5L);
+        entity.setProjectName("项目A");
+        entity.setProjectCode("P001");
+        entity.setCustomerId(null);
+        when(projectRepository.findByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
+        when(customerRepository.findByIdAndDeletedFlagFalse(7L))
+                .thenReturn(Optional.of(customer(7L, "C007")));
+        when(codeIssuanceService.resolve("project", "P001", "111")).thenReturn("P001");
+        when(projectRepository.save(entity)).thenReturn(entity);
+
+        service.update(5L, request(7L, "C007"));
+
+        verify(cacheEvictor).evictAll(CacheConfig.CACHE_PROJECT_OPTIONS);
+    }
+
     private ProjectRequest pricingRequest(String priceDateBasis, Integer priceDateOffsetDays,
                                           String priceClosedSettleDirection, Integer priceClosedSettleDays,
                                           String pricePeriodPolicy, String pricePeriodFixed) {

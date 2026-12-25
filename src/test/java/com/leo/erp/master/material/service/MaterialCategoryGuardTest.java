@@ -94,4 +94,23 @@ class MaterialCategoryGuardTest {
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCode.VALIDATION_ERROR);
     }
+
+    @Test
+    void findActiveNames_shouldPreloadOnceAndValidateWithoutExtraQueries() {
+        when(repository.findByCategoryNameInAndDeletedFlagFalse(anyCollection()))
+                .thenReturn(List.of(category("直条", "NORMAL"), category("盘螺", "DISABLED")));
+
+        java.util.Set<String> active = guard.findActiveNames(List.of(" 直条 ", "盘螺", "直条", " "));
+
+        assertThat(active).containsExactly("直条");
+        assertThat(guard.requireActive(" 直条 ", active)).isEqualTo("直条");
+        assertThatThrownBy(() -> guard.requireActive("盘螺", active))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("类别不存在或未启用: 盘螺");
+        assertThatThrownBy(() -> guard.requireActive(" ", active))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("类别不能为空");
+        org.mockito.Mockito.verify(repository, org.mockito.Mockito.times(1))
+                .findByCategoryNameInAndDeletedFlagFalse(anyCollection());
+    }
 }

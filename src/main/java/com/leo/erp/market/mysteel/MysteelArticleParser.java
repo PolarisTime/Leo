@@ -12,9 +12,21 @@ import java.util.regex.Pattern;
  */
 public final class MysteelArticleParser {
 
-    /** 形如 "2026年9月9日(15:40)杭州市场建筑钢材价格行情"; 括号兼容全角/半角。 */
+    /** 形如 "2026年9月9日(15:40)杭州市场建筑钢材价格行情"; 括号/冒号兼容全角与半角，允许可选空白。 */
     static final Pattern TITLE_PATTERN = Pattern.compile(
-            "(\\d{4})年(\\d{1,2})月(\\d{1,2})日[（(](\\d{1,2}):(\\d{2})[)）]杭州市场建筑钢材价格行情");
+            "(\\d{4})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日\\s*[（(]\\s*(\\d{1,2})\\s*[:：]\\s*(\\d{2})\\s*[)）]\\s*杭州市场建筑钢材价格行情");
+    /** 标题缺少 (HH:mm) 时的宽容日期标题兜底模式。 */
+    private static final Pattern TITLE_DATE_ONLY_PATTERN = Pattern.compile(
+            "(\\d{4})\\s*年\\s*(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*日[^<\\r\\n\"']{0,24}?杭州市场建筑钢材[^<\\r\\n\"']{0,16}?价格行情");
+    private static final Pattern INLINE_TIME_PATTERN = Pattern.compile("(?<!\\d)(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?!\\d)");
+    private static final Pattern PUBLISH_CONTEXT_TIMESTAMP_PATTERN = Pattern.compile(
+            "(?is)(?:publish|pubtime|pubdate|发布时间|article-time|class=\"[^\"]*time[^\"]*\"|datetime)[^\\d]{0,40}"
+                    + "(\\d{4})\\s*[-/.年]\\s*(\\d{1,2})\\s*[-/.月]\\s*(\\d{1,2})\\s*日?(?:\\s+|T)(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?:[:：]\\d{2})?");
+    private static final Pattern GENERAL_TIMESTAMP_PATTERN = Pattern.compile(
+            "(\\d{4})\\s*[-/.年]\\s*(\\d{1,2})\\s*[-/.月]\\s*(\\d{1,2})\\s*日?(?:\\s+|T)(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?:[:：]\\d{2})?");
+    private static final Pattern H1_PATTERN = Pattern.compile("(?is)<h1[^>]*>(.*?)</h1>");
+    private static final Pattern HTML_TITLE_PATTERN = Pattern.compile("(?is)<title[^>]*>(.*?)</title>");
+    private static final int MAX_RAW_TITLE_LENGTH = 120;
     private static final Pattern MARKET_TABLE_PATTERN = Pattern.compile(
             "<table id=\"marketTable\".*?</table>", Pattern.DOTALL);
     private static final Pattern KM_ATTRS_PATTERN = Pattern.compile(
@@ -100,15 +112,131 @@ public final class MysteelArticleParser {
 
     /** 解析标题中的行情日期与发布时间, hhmm 形式如 1540。 */
     public static TitleInfo parseTitle(String articleHtml) {
-        Matcher matcher = TITLE_PATTERN.matcher(articleHtml);
-        if (!matcher.find()) {
+        if (articleHtml == null || articleHtml.isBlank()) {
             throw new IllegalStateException("无法从文章解析行情时间");
         }
-        java.time.LocalDate date = java.time.LocalDate.of(Integer.parseInt(matcher.group(1)),
-                Integer.parseInt(matcher.group(2)), Integer.parseInt(matcher.group(3)));
-        String hhmm = String.format("%02d%02d", Integer.parseInt(matcher.group(4)),
-                Integer.parseInt(matcher.group(5)));
-        return new TitleInfo(date, hhmm, matcher.group());
+        Matcher matcher = TITLE_PATTERN.matcher(articleHtml);
+        if (matcher.find()) {
+            java.time.LocalDate date = parseDateOrNull(matcher.group(1), matcher.group(2), matcher.group(3));
+            String hhmm = parseHhmmOrNull(matcher.group(4), matcher.group(5));
+            if (date != null && hhmm != null) {
+                return new TitleInfo(date, hhmm, matcher.group().trim());
+            }
+        }
+        Matcher dateOnlyMatcher = TITLE_DATE_ONLY_PATTERN.matcher(articleHtml);
+        if (dateOnlyMatcher.find()) {
+            java.time.LocalDate date = parseDateOrNull(
+                    dateOnlyMatcher.group(1), dateOnlyMatcher.group(2), dateOnlyMatcher.group(3));
+            String matchedTitle = dateOnlyMatcher.group().trim();
+            if (date != null) {
+                String fallbackHhmm = resolveFallbackHhmm(matchedTitle, articleHtml, date);
+                if (fallbackHhmm != null) {
+                    return new TitleInfo(date, fallbackHhmm, matchedTitle);
+                }
+            }
+        }
+        String rawTitle = extractRawTitle(articleHtml);
+        String detail = rawTitle.isEmpty() ? "" : "，原始标题: " + rawTitle;
+        throw new IllegalStateException("无法从文章解析行情时间" + detail);
+    }
+
+    private static String resolveFallbackHhmm(String matchedTitle, String articleHtml, java.time.LocalDate articleDate) {
+        Matcher inlineTime = INLINE_TIME_PATTERN.matcher(matchedTitle);
+        if (inlineTime.find()) {
+            String hhmm = parseHhmmOrNull(inlineTime.group(1), inlineTime.group(2));
+            if (hhmm != null) {
+                return hhmm;
+            }
+        }
+        String publishHhmm = extractPublishTimestampHhmm(articleHtml, articleDate, PUBLISH_CONTEXT_TIMESTAMP_PATTERN);
+        if (publishHhmm != null) {
+            return publishHhmm;
+        }
+        String generalHhmm = extractPublishTimestampHhmm(articleHtml, articleDate, GENERAL_TIMESTAMP_PATTERN);
+        if (generalHhmm != null) {
+            return generalHhmm;
+        }
+        String periodHhmm = inferHhmmFromPeriodKeywords(matchedTitle);
+        if (periodHhmm != null) {
+            return periodHhmm;
+        }
+        return inferHhmmFromPeriodKeywords(extractRawTitle(articleHtml));
+    }
+
+    private static String extractPublishTimestampHhmm(String articleHtml,
+                                                      java.time.LocalDate expectedDate,
+                                                      Pattern pattern) {
+        Matcher matcher = pattern.matcher(articleHtml);
+        while (matcher.find()) {
+            java.time.LocalDate candidateDate = parseDateOrNull(matcher.group(1), matcher.group(2), matcher.group(3));
+            if (!expectedDate.equals(candidateDate)) {
+                continue;
+            }
+            String hhmm = parseHhmmOrNull(matcher.group(4), matcher.group(5));
+            if (hhmm != null) {
+                return hhmm;
+            }
+        }
+        return null;
+    }
+
+    private static String inferHhmmFromPeriodKeywords(String title) {
+        if (title == null || title.isBlank()) {
+            return null;
+        }
+        if (title.contains("上午") || title.contains("早盘") || title.contains("早间")) {
+            return "1000";
+        }
+        if (title.contains("中午") || title.contains("午盘") || title.contains("午间")) {
+            return "1200";
+        }
+        if (title.contains("下午") || title.contains("午后") || title.contains("尾盘") || title.contains("收盘")) {
+            return "1500";
+        }
+        return null;
+    }
+
+    private static java.time.LocalDate parseDateOrNull(String year, String month, String day) {
+        try {
+            return java.time.LocalDate.of(Integer.parseInt(year), Integer.parseInt(month), Integer.parseInt(day));
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static String parseHhmmOrNull(String hourText, String minuteText) {
+        try {
+            int hour = Integer.parseInt(hourText);
+            int minute = Integer.parseInt(minuteText);
+            if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+                return null;
+            }
+            return String.format("%02d%02d", hour, minute);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    static String extractRawTitle(String articleHtml) {
+        if (articleHtml == null || articleHtml.isBlank()) {
+            return "";
+        }
+        String candidate = extractTagText(H1_PATTERN, articleHtml);
+        if (candidate.isEmpty()) {
+            candidate = extractTagText(HTML_TITLE_PATTERN, articleHtml);
+        }
+        if (candidate.length() > MAX_RAW_TITLE_LENGTH) {
+            return candidate.substring(0, MAX_RAW_TITLE_LENGTH) + "...";
+        }
+        return candidate;
+    }
+
+    private static String extractTagText(Pattern pattern, String html) {
+        Matcher matcher = pattern.matcher(html);
+        if (!matcher.find()) {
+            return "";
+        }
+        return cleanText(matcher.group(1)).replaceAll("\\s+", " ");
     }
 
     private static java.util.Optional<SteelQuoteRow> parseRow(String rowHtml, MysteelPriceDecryptor decryptor) {

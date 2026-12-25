@@ -84,13 +84,23 @@ public class SteelQuoteSyncService {
             throw recordAndNotPublished(date, requestedPeriods);
         }
         List<SyncResult> results = new ArrayList<>(articleUrls.size());
+        BusinessException lastParseFailure = null;
         for (String articleUrl : articleUrls) {
-            SyncResult result = syncArticle(articleUrl, requestedPeriods);
-            if (result != null) {
-                results.add(result);
+            try {
+                SyncResult result = syncArticle(articleUrl, requestedPeriods);
+                if (result != null) {
+                    results.add(result);
+                }
+            } catch (ArticleParseException ex) {
+                lastParseFailure = ex;
+                log.warn("单篇行情文章解析失败，跳过并继续同步其余文章: date={}, url={}, reason={}",
+                        date, articleUrl, ex.getMessage());
             }
         }
         if (results.isEmpty()) {
+            if (lastParseFailure != null) {
+                throw lastParseFailure;
+            }
             throw new BusinessException(ErrorCode.BUSINESS_ERROR,
                     DateTimeFormatSupport.displayDate(date) + " 未找到所选时段("
                             + String.join("/", requestedPeriods) + ")的行情文章");
@@ -186,7 +196,17 @@ public class SteelQuoteSyncService {
         if (!requestedPeriods.isEmpty() && !matchesPeriod(resolvePeriod(articleHtml).label(), requestedPeriods)) {
             return null;
         }
-        SteelArticle article = steelQuoteStore.persistArticle(articleUrl, articleHtml, properties.getMarket());
+        SteelArticle article;
+        try {
+            article = steelQuoteStore.persistArticle(articleUrl, articleHtml, properties.getMarket());
+        } catch (IllegalStateException ex) {
+            throw new ArticleParseException(ex.getMessage());
+        } catch (BusinessException ex) {
+            if (ex.getMessage() != null && ex.getMessage().contains("未解析到任何价格行")) {
+                throw new ArticleParseException(ex.getMessage());
+            }
+            throw ex;
+        }
         log.info("行情同步完成: {} 行, 文章 {}", article.getRowCount(), articleUrl);
         // 该日已有行情: 撤销可能存在的休市标记(自愈), 避免旧结论长期压制真实数据
         closedDayService.clearClosedDay(SteelQuoteStore.SOURCE_MYSTEEL, properties.getMarket(),
@@ -205,7 +225,19 @@ public class SteelQuoteSyncService {
                     Integer.parseInt(title.hhmm().substring(0, 2)),
                     Integer.parseInt(title.hhmm().substring(2))));
         } catch (RuntimeException ex) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "无法从行情文章解析发布时段");
+            String detail = ex.getMessage();
+            String message = (detail == null || detail.isBlank())
+                    ? "无法从行情文章解析发布时段"
+                    : "无法从行情文章解析发布时段: " + detail;
+            throw new ArticleParseException(message);
+        }
+    }
+
+    /** 单篇文章解析失败：保留 422 BusinessException 契约，并在 syncAll 中按篇隔离。 */
+    private static final class ArticleParseException extends BusinessException {
+
+        private ArticleParseException(String message) {
+            super(ErrorCode.BUSINESS_ERROR, message);
         }
     }
 

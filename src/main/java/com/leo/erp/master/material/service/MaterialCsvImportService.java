@@ -30,10 +30,9 @@ public class MaterialCsvImportService {
         this.materialDictionaryCache = materialDictionaryCache;
     }
 
-    @Transactional
     public MaterialCsvImportResult importBytes(byte[] raw) throws IOException {
         MaterialCsvFileReader.CsvTable table = fileReader.read(raw);
-        MaterialImportProcessor.ImportSession session = importProcessor.start(collectIdentities(table));
+        MaterialImportProcessor.ImportSession session = startSession(table);
         ImportCounters counters = new ImportCounters();
         List<MaterialCsvImportResult.Failure> failures = new ArrayList<>();
         List<MaterialCsvImportResult.RowTrace> rows = new ArrayList<>();
@@ -48,14 +47,16 @@ public class MaterialCsvImportService {
         }
 
         // 导入会新增/更新物料主数据，字典缓存必须在事务提交后失效
-        materialDictionaryCache.evictAll();
+        if (counters.successCount() > 0) {
+            materialDictionaryCache.evictAll();
+        }
         return counters.toResult(failures, rows);
     }
 
     @Transactional(readOnly = true)
     public MaterialImportPreviewResult previewBytes(byte[] raw) throws IOException {
         MaterialCsvFileReader.CsvTable table = fileReader.read(raw);
-        MaterialImportProcessor.ImportSession session = importProcessor.start(collectIdentities(table));
+        MaterialImportProcessor.ImportSession session = startSession(table);
         int totalRows = 0;
         int createdCount = 0;
         int updatedCount = 0;
@@ -136,12 +137,22 @@ public class MaterialCsvImportService {
         }
     }
 
-    private List<MaterialIdentityService.Identity> collectIdentities(MaterialCsvFileReader.CsvTable table) {
+    private MaterialImportProcessor.ImportSession startSession(MaterialCsvFileReader.CsvTable table) {
         List<MaterialIdentityService.Identity> identities = new ArrayList<>();
+        List<String> materialCodes = new ArrayList<>();
+        List<String> categories = new ArrayList<>();
         for (int index = 1; index < table.rows().size(); index++) {
             List<String> row = table.rows().get(index);
             if (rowMapper.isBlank(row)) {
                 continue;
+            }
+            String materialCode = rowMapper.materialCode(row, table.headerIndexes());
+            if (materialCode != null && !materialCode.isBlank()) {
+                materialCodes.add(materialCode);
+            }
+            String category = rowMapper.category(row, table.headerIndexes());
+            if (category != null && !category.isBlank()) {
+                categories.add(category);
             }
             try {
                 identities.add(rowMapper.toIdentity(row, table.headerIndexes(), index + 1));
@@ -149,7 +160,7 @@ public class MaterialCsvImportService {
                 // 无效行由正式导入循环生成行级失败记录。
             }
         }
-        return identities;
+        return importProcessor.start(identities, materialCodes, categories);
     }
 
     private MaterialCsvImportResult.Failure failure(int rowNumber, String materialCode, String reason) {

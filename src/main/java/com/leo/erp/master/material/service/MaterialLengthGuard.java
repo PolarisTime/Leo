@@ -37,6 +37,12 @@ class MaterialLengthGuard {
         this.lengthSpecCatalog = lengthSpecCatalog;
     }
 
+    /** 批量导入会话启动时预加载一次启用定尺集合，避免逐行触发 Redis/数据库查询。 */
+    Set<String> loadActiveLengthNames() {
+        Set<String> activeNames = lengthSpecCatalog.activeLengthNames();
+        return activeNames == null ? Set.of() : activeNames;
+    }
+
     /**
      * 校验商品长度是否命中定尺主数据。
      *
@@ -45,6 +51,11 @@ class MaterialLengthGuard {
      * @param currentLength 库里原长度（新建时传 null）
      */
     void validate(String materialType, String length, String currentLength) {
+        validate(materialType, length, currentLength, null);
+    }
+
+    /** 使用预加载的定尺集合校验商品长度，口径与 {@link #validate(String, String, String)} 完全一致。 */
+    void validate(String materialType, String length, String currentLength, Set<String> preloadedActiveNames) {
         if (MaterialTypes.isExpense(materialType)) {
             return;
         }
@@ -56,7 +67,9 @@ class MaterialLengthGuard {
         if (current.equals(normalized)) {
             return;
         }
-        Set<String> activeNames = lengthSpecCatalog.activeLengthNames();
+        Set<String> activeNames = preloadedActiveNames != null
+                ? preloadedActiveNames
+                : lengthSpecCatalog.activeLengthNames();
         if (activeNames == null || activeNames.isEmpty()) {
             return;
         }
