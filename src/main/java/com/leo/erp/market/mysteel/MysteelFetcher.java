@@ -20,8 +20,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.HexFormat;
-import java.util.regex.Pattern;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /**
  * Mysteel 页面获取传输层: 固定从本机直连 HTTP，不再经跳板机/代理。
@@ -49,7 +50,7 @@ public class MysteelFetcher implements AutoCloseable {
     /** 当前会话 Cookie；登录成功后原地刷新，避免每篇文章都带旧 Cookie 请求一次。 */
     private volatile String sessionCookie;
     /** 会话 Cookie 代际号，用于并发登录双重检查，防止多线程同时触发重复登录。 */
-    private volatile long cookieGeneration;
+    private final AtomicLong cookieGeneration = new AtomicLong();
     private final Object loginLock = new Object();
 
     public MysteelFetcher(MysteelProperties properties) {
@@ -86,7 +87,7 @@ public class MysteelFetcher implements AutoCloseable {
     public String fetch(String url, String what, Consumer<String> contentCheck) {
         try {
             return retry.execute(what, () -> {
-                long generationBeforeFetch = this.cookieGeneration;
+                long generationBeforeFetch = this.cookieGeneration.get();
                 String html = fetchDirect(url, what);
                 if (MysteelArticleParser.requiresLogin(html)) {
                     if (!hasCredentials()) {
@@ -137,16 +138,16 @@ public class MysteelFetcher implements AutoCloseable {
      * 拿 `_MSPASS_SESSION`；只有这两个会话 Cookie 同时存在，行情文章才会返回 k/m 加密价格。</p>
      */
     private void loginAndRefreshCookie(long failedGeneration) {
-        if (this.cookieGeneration != failedGeneration) {
+        if (this.cookieGeneration.get() != failedGeneration) {
             return;
         }
         synchronized (loginLock) {
-            if (this.cookieGeneration != failedGeneration) {
+            if (this.cookieGeneration.get() != failedGeneration) {
                 return;
             }
             try {
                 loginOnce();
-                this.cookieGeneration++;
+                this.cookieGeneration.incrementAndGet();
             } catch (java.io.IOException | InterruptedException ex) {
                 if (ex instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
