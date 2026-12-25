@@ -92,4 +92,93 @@ class InventoryTransactionLockServiceTest {
                 .extracting(source -> source.getValue("lockKey"))
                 .containsExactly("inv:backfill", "inv:backfill");
     }
+
+    @Test
+    void tryAcquireBackfillLock_shouldAcquireAndUnlockOnSameDedicatedConnection() throws Exception {
+        javax.sql.DataSource dataSource = org.mockito.Mockito.mock(javax.sql.DataSource.class);
+        java.sql.Connection connection = org.mockito.Mockito.mock(java.sql.Connection.class);
+        java.sql.PreparedStatement lockStmt = org.mockito.Mockito.mock(java.sql.PreparedStatement.class);
+        java.sql.PreparedStatement unlockStmt = org.mockito.Mockito.mock(java.sql.PreparedStatement.class);
+        java.sql.ResultSet lockRs = org.mockito.Mockito.mock(java.sql.ResultSet.class);
+        java.sql.ResultSet unlockRs = org.mockito.Mockito.mock(java.sql.ResultSet.class);
+
+        org.mockito.Mockito.when(dataSource.getConnection()).thenReturn(connection);
+        org.mockito.Mockito.when(connection.prepareStatement(org.mockito.ArgumentMatchers.contains("pg_try_advisory_lock")))
+                .thenReturn(lockStmt);
+        org.mockito.Mockito.when(connection.prepareStatement(org.mockito.ArgumentMatchers.contains("pg_advisory_unlock")))
+                .thenReturn(unlockStmt);
+        org.mockito.Mockito.when(lockStmt.executeQuery()).thenReturn(lockRs);
+        org.mockito.Mockito.when(lockRs.next()).thenReturn(true);
+        org.mockito.Mockito.when(lockRs.getBoolean(1)).thenReturn(true);
+        org.mockito.Mockito.when(unlockStmt.executeQuery()).thenReturn(unlockRs);
+        org.mockito.Mockito.when(unlockRs.next()).thenReturn(true);
+        org.mockito.Mockito.when(unlockRs.getBoolean(1)).thenReturn(true);
+
+        InventoryTransactionLockService lockServiceWithDs =
+                new InventoryTransactionLockService(jdbcTemplate, dataSource);
+
+        var handle = lockServiceWithDs.tryAcquireBackfillLock().orElseThrow();
+        // 加锁后连接保持打开直到句柄关闭
+        verify(connection, never()).close();
+
+        handle.close();
+        // 幂等关闭：二次 close 不重复解锁或关连接
+        handle.close();
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(dataSource, connection, lockStmt, unlockStmt);
+        order.verify(dataSource, times(1)).getConnection();
+        order.verify(lockStmt).setString(1, InventoryTransactionLockService.BACKFILL_RUN_LOCK_KEY);
+        order.verify(lockStmt).executeQuery();
+        order.verify(unlockStmt).setString(1, InventoryTransactionLockService.BACKFILL_RUN_LOCK_KEY);
+        order.verify(unlockStmt).executeQuery();
+        order.verify(connection, times(1)).close();
+    }
+
+    @Test
+    void tryAcquireBackfillLock_shouldCloseConnectionImmediatelyWhenContended() throws Exception {
+        javax.sql.DataSource dataSource = org.mockito.Mockito.mock(javax.sql.DataSource.class);
+        java.sql.Connection connection = org.mockito.Mockito.mock(java.sql.Connection.class);
+        java.sql.PreparedStatement lockStmt = org.mockito.Mockito.mock(java.sql.PreparedStatement.class);
+        java.sql.ResultSet lockRs = org.mockito.Mockito.mock(java.sql.ResultSet.class);
+
+        org.mockito.Mockito.when(dataSource.getConnection()).thenReturn(connection);
+        org.mockito.Mockito.when(connection.prepareStatement(anyString())).thenReturn(lockStmt);
+        org.mockito.Mockito.when(lockStmt.executeQuery()).thenReturn(lockRs);
+        org.mockito.Mockito.when(lockRs.next()).thenReturn(true);
+        org.mockito.Mockito.when(lockRs.getBoolean(1)).thenReturn(false);
+
+        InventoryTransactionLockService lockServiceWithDs =
+                new InventoryTransactionLockService(jdbcTemplate, dataSource);
+
+        assertThat(lockServiceWithDs.tryAcquireBackfillLock()).isEmpty();
+        verify(connection).close();
+    }
+
+    @Test
+    void tryAcquireBackfillLock_shouldAbortConnectionWhenUnlockFailsToPreventPoolLeak() throws Exception {
+        javax.sql.DataSource dataSource = org.mockito.Mockito.mock(javax.sql.DataSource.class);
+        java.sql.Connection connection = org.mockito.Mockito.mock(java.sql.Connection.class);
+        java.sql.PreparedStatement lockStmt = org.mockito.Mockito.mock(java.sql.PreparedStatement.class);
+        java.sql.PreparedStatement unlockStmt = org.mockito.Mockito.mock(java.sql.PreparedStatement.class);
+        java.sql.ResultSet lockRs = org.mockito.Mockito.mock(java.sql.ResultSet.class);
+
+        org.mockito.Mockito.when(dataSource.getConnection()).thenReturn(connection);
+        org.mockito.Mockito.when(connection.prepareStatement(org.mockito.ArgumentMatchers.contains("pg_try_advisory_lock")))
+                .thenReturn(lockStmt);
+        org.mockito.Mockito.when(connection.prepareStatement(org.mockito.ArgumentMatchers.contains("pg_advisory_unlock")))
+                .thenReturn(unlockStmt);
+        org.mockito.Mockito.when(lockStmt.executeQuery()).thenReturn(lockRs);
+        org.mockito.Mockito.when(lockRs.next()).thenReturn(true);
+        org.mockito.Mockito.when(lockRs.getBoolean(1)).thenReturn(true);
+        org.mockito.Mockito.when(unlockStmt.executeQuery()).thenThrow(new java.sql.SQLException("broken pipe"));
+
+        InventoryTransactionLockService lockServiceWithDs =
+                new InventoryTransactionLockService(jdbcTemplate, dataSource);
+
+        var handle = lockServiceWithDs.tryAcquireBackfillLock().orElseThrow();
+        handle.close();
+
+        verify(connection).abort(any());
+        verify(connection, never()).close();
+    }
 }

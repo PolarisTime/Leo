@@ -17,7 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -95,19 +98,66 @@ public class InventoryTransactionService implements InventoryTransactionCommand 
         }
         // 与记账共用加锁协议：先取 inv:backfill 共享锁（与余额重建互斥），
         // 再按 (materialId, warehouseId) 升序锁定待回补维度，
-        // 最后在同一事务内反向更新快照，保证软删与快照守恒。
+        // 校验正向入库回退不会导致负库存后，在同一事务内反向更新快照，保证软删与快照守恒。
         lockService.lockBackfillSharedTxScoped();
         lockService.lockAll(active.stream()
                 .filter(transaction -> transaction.getMaterialId() != null)
                 .map(transaction -> new InventoryTransactionLockService.Dimension(
                         transaction.getMaterialId(), transaction.getWarehouseId()))
                 .toList());
+        assertReversalWillNotDriveBalanceNegative(active);
         for (InventoryTransaction transaction : active) {
             reverseSnapshot(transaction);
             transaction.setDeletedFlag(true);
         }
         repository.saveAll(active);
         repository.flush();
+    }
+
+    /**
+     * 正向入库回退（采购入库/销售退货反审核）前的可用量守恒校验：
+     * 必须在持有维度咨询锁后、修改任何快照之前执行。同一单据内同一 (materialId, warehouseId)
+     * 维度的多条正向入库行按累计扣减量合并校验，防止库存被扣成负数并破坏移动加权平均成本。
+     */
+    private void assertReversalWillNotDriveBalanceNegative(List<InventoryTransaction> active) {
+        Map<InventoryTransactionLockService.Dimension, Long> requiredByDimension = new LinkedHashMap<>();
+        Map<InventoryTransactionLockService.Dimension, InventoryTransaction> sampleByDimension = new HashMap<>();
+        for (InventoryTransaction transaction : active) {
+            if (transaction.getMaterialId() == null
+                    || transaction.getDirection() == null
+                    || transaction.getDirection() <= 0
+                    || transaction.getQuantity() == null
+                    || transaction.getQuantity() <= 0) {
+                continue;
+            }
+            InventoryTransactionLockService.Dimension dimension =
+                    new InventoryTransactionLockService.Dimension(
+                            transaction.getMaterialId(), transaction.getWarehouseId());
+            requiredByDimension.merge(dimension, transaction.getQuantity().longValue(), Long::sum);
+            sampleByDimension.putIfAbsent(dimension, transaction);
+        }
+        for (Map.Entry<InventoryTransactionLockService.Dimension, Long> entry : requiredByDimension.entrySet()) {
+            InventoryTransactionLockService.Dimension dimension = entry.getKey();
+            long requiredQty = entry.getValue();
+            InventoryBalanceTotals balance = balanceReader.currentBalance(
+                    dimension.materialId(), dimension.warehouseId());
+            long available = balance == null ? 0L : balance.quantity();
+            if (available < requiredQty) {
+                InventoryTransaction sample = sampleByDimension.get(dimension);
+                String material = sample != null && sample.getMaterialCode() != null
+                        ? sample.getMaterialCode()
+                        : String.valueOf(dimension.materialId());
+                String warehouseName = sample == null || sample.getWarehouseName() == null
+                        ? "未指定"
+                        : sample.getWarehouseName();
+                throw new BusinessException(
+                        ErrorCode.BUSINESS_ERROR,
+                        "库存不足，无法撤销入库：物料 " + material
+                                + " 在仓库「" + warehouseName + "」当前可用 "
+                                + Math.max(available, 0) + " 件，本次需回退 " + requiredQty + " 件"
+                );
+            }
+        }
     }
 
     /**

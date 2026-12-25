@@ -19,6 +19,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
@@ -89,19 +90,17 @@ public class InventoryBackfillService {
         this.lockService = lockService;
         this.inventoryCommand = inventoryCommand;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.readOnlyTransactionTemplate = new TransactionTemplate(transactionManager);
         this.readOnlyTransactionTemplate.setReadOnly(true);
     }
 
     public InventoryBackfillResponse backfill() {
-        if (!lockService.tryLockBackfill()) {
-            throw new BusinessException(ErrorCode.BUSINESS_ERROR,
-                    "已有库存期初回填正在执行，请稍后重试");
-        }
-        try {
+        try (InventoryTransactionLockService.BackfillLockHandle ignored = lockService.tryAcquireBackfillLock()
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.BUSINESS_ERROR,
+                        "已有库存期初回填正在执行，请稍后重试"))) {
             return scanAndBackfill();
-        } finally {
-            lockService.unlockBackfill();
         }
     }
 
@@ -188,9 +187,23 @@ public class InventoryBackfillService {
     }
 
     /**
-     * 处理单个批次：预加载已有事务幂等键做内存差集，全局排序维度加锁后再逐单记账。
+     * 处理单个批次：遵循「先全局 inv:backfill 共享锁，再按维度升序加锁」的统一锁序，
+     * 预加载已有事务幂等键做内存差集后再逐单记账。
      */
     private void flushBatch(List<PostedDocument> batch, Counters counters) {
+        List<InventoryTransactionLockService.Dimension> dimensions = batch.stream()
+                .flatMap(document -> document.input().lines().stream()
+                        .filter(line -> line.materialId() != null && line.quantity() > 0)
+                        .map(line -> new InventoryTransactionLockService.Dimension(
+                                line.materialId(), resolveWarehouseId(line, document.input()))))
+                .toList();
+        // 统一锁序（与 InventoryTransactionService / rebuild 一致）：必须先取 inv:backfill 共享锁，
+        // 再按 (materialId, warehouseId) 升序取维度锁，避免与 rebuild 排他锁形成锁序反转死锁。
+        if (!dimensions.isEmpty()) {
+            lockService.lockBackfillSharedTxScoped();
+            lockService.lockAll(dimensions);
+        }
+
         Set<Long> sourceItemIds = batch.stream()
                 .flatMap(document -> document.input().lines().stream())
                 .map(InventoryTransactionInput.Line::sourceItemId)
@@ -203,14 +216,6 @@ public class InventoryBackfillService {
                             key.getSourceDocumentType(), key.getSourceItemId(), key.getTransactionType()))
                     .forEach(activeKeys::add);
         }
-
-        List<InventoryTransactionLockService.Dimension> dimensions = batch.stream()
-                .flatMap(document -> document.input().lines().stream()
-                        .filter(line -> line.materialId() != null && line.quantity() > 0)
-                        .map(line -> new InventoryTransactionLockService.Dimension(
-                                line.materialId(), resolveWarehouseId(line, document.input()))))
-                .toList();
-        lockService.lockAll(dimensions);
 
         for (PostedDocument document : batch) {
             List<InventoryTransactionInput.Line> missing = new ArrayList<>();

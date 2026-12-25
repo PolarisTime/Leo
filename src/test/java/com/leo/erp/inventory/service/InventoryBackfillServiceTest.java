@@ -82,15 +82,18 @@ class InventoryBackfillServiceTest {
     @InjectMocks
     private InventoryBackfillService service;
 
+    private InventoryTransactionLockService.BackfillLockHandle lockHandle;
+
     /**
      * 回填改为「每批一个独立事务」后，需要让 TransactionTemplate 真正执行传入的回调，
-     * 否则批次逻辑不会被调用。同时会话级互斥锁要返回 true（拿到锁）。
+     * 否则批次逻辑不会被调用。同时会话级互斥锁要返回专用连接句柄（拿到锁）。
      */
     @BeforeEach
     void stubBatchTransactionAndBackfillLock() {
+        lockHandle = mock(InventoryTransactionLockService.BackfillLockHandle.class);
         when(transactionManager.getTransaction(any()))
                 .thenReturn(mock(TransactionStatus.class));
-        when(lockService.tryLockBackfill()).thenReturn(true);
+        when(lockService.tryAcquireBackfillLock()).thenReturn(java.util.Optional.of(lockHandle));
     }
 
     /**
@@ -101,7 +104,7 @@ class InventoryBackfillServiceTest {
      */
     @Test
     void backfill_shouldFailFastWhenAnotherBackfillHoldsTheLock() {
-        when(lockService.tryLockBackfill()).thenReturn(false);
+        when(lockService.tryAcquireBackfillLock()).thenReturn(java.util.Optional.empty());
 
         assertThatThrownBy(() -> service.backfill())
                 .isInstanceOf(BusinessException.class)
@@ -116,6 +119,7 @@ class InventoryBackfillServiceTest {
                 .findPostedAfter(any(), any(), anyLong(), anyInt());
         verify(inventoryCommand, never()).recordBackfill(any(), any());
         verify(lockService, never()).lockBackfillTxScoped();
+        verify(lockHandle, never()).close();
     }
 
     /**
@@ -137,8 +141,8 @@ class InventoryBackfillServiceTest {
         // 每批次一个事务边界，事后再显式提交
         verify(transactionManager, atLeastOnce()).getTransaction(any());
         verify(transactionManager, atLeastOnce()).commit(any());
-        // 收尾必须把会话级锁释放掉，否则下一次回填永远拿不到锁
-        verify(lockService).unlockBackfill();
+        // 收尾必须关闭专用连接锁句柄（同连接 unlock + close），否则下一次回填永远拿不到锁
+        verify(lockHandle).close();
     }
 
     @Test
@@ -174,7 +178,8 @@ class InventoryBackfillServiceTest {
                 eq(StatusConstants.AUDITED), any(), anyLong(), eq(SCAN_BATCH_SIZE));
         verify(salesReturnPostedQuery).findPostedAfter(
                 eq(StatusConstants.AUDITED), any(), anyLong(), eq(SCAN_BATCH_SIZE));
-        verify(lockService).tryLockBackfill();
+        verify(lockService).tryAcquireBackfillLock();
+        verify(lockHandle).close();
     }
 
     @Test
@@ -206,7 +211,8 @@ class InventoryBackfillServiceTest {
         assertThat(captor.getValue().lines().get(0).quantity()).isEqualTo(5);
         verify(inventoryCommand).recordBackfill(any(), eq(InventoryTransactionType.SALES_OUT));
         verify(inventoryCommand).recordBackfill(any(), eq(InventoryTransactionType.SALES_RETURN_IN));
-        verify(lockService).tryLockBackfill();
+        verify(lockService).tryAcquireBackfillLock();
+        verify(lockHandle).close();
     }
 
     @Test
@@ -253,7 +259,7 @@ class InventoryBackfillServiceTest {
     }
 
     @Test
-    void backfill_shouldLockBatchDimensionsBeforeRecording() {
+    void backfill_shouldAcquireSharedBackfillLockBeforeDimensionLocksAndCloseHandleAtEnd() {
         when(purchaseInboundPostedQuery.findPostedAfter(any(), any(), anyLong(), anyInt()))
                 .thenReturn(List.of(purchaseInbound(5L, LocalDate.of(2026, 9, 1),
                         purchaseItem(11L, 100L, 5), purchaseItem(12L, 50L, 2))));
@@ -268,11 +274,25 @@ class InventoryBackfillServiceTest {
                 .containsExactlyInAnyOrder(
                         new InventoryTransactionLockService.Dimension(100L, 9L),
                         new InventoryTransactionLockService.Dimension(50L, 9L));
-        verify(lockService).tryLockBackfill();
-        InOrder order = inOrder(lockService, inventoryCommand);
-        order.verify(lockService).tryLockBackfill();
+        InOrder order = inOrder(lockService, inventoryCommand, lockHandle);
+        order.verify(lockService).tryAcquireBackfillLock();
+        order.verify(lockService).lockBackfillSharedTxScoped();
         order.verify(lockService).lockAll(any());
         order.verify(inventoryCommand).recordBackfill(any(), eq(InventoryTransactionType.PURCHASE_IN));
+        order.verify(lockHandle).close();
+    }
+
+    @Test
+    void backfill_shouldCloseLockHandleEvenWhenBatchFails() {
+        when(purchaseInboundPostedQuery.findPostedAfter(any(), any(), anyLong(), anyInt()))
+                .thenReturn(List.of(purchaseInbound(5L, LocalDate.of(2026, 9, 1), purchaseItem(11L, 100L, 5))));
+        org.mockito.Mockito.doThrow(new RuntimeException("boom"))
+                .when(inventoryCommand).recordBackfill(any(), eq(InventoryTransactionType.PURCHASE_IN));
+
+        assertThatThrownBy(() -> service.backfill())
+                .isInstanceOf(RuntimeException.class)
+                .hasMessage("boom");
+        verify(lockHandle).close();
     }
 
     @Test

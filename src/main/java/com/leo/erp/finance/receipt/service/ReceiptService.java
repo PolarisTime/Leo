@@ -131,6 +131,9 @@ public class ReceiptService {
      */
     @Transactional
     public ReceiptResponse update(Long id, ReceiptRequest request, Long expectedVersion) {
+        // 与 updateStatus / delete 保持统一加锁顺序：先锁收款单根行，再锁来源对账单/期初余额，
+        // 消除 PUT(含 audit=true) 与并发 PATCH /status、DELETE 之间的 AB-BA 死锁。
+        lockReceiptRoot(id);
         updateReceipt(id, request.audit() ? withStatus(request, StatusConstants.DRAFT) : request,
                 expectedVersion);
         if (request.audit()) {

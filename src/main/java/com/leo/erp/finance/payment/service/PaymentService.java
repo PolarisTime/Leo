@@ -107,6 +107,9 @@ public class PaymentService {
      */
     @Transactional
     public PaymentResponse update(Long id, PaymentRequest request, Long expectedVersion) {
+        // 与 updateStatus / delete 保持统一加锁顺序：先锁付款单根行，再锁来源对账单/供应商台账，
+        // 消除 PUT(含 audit=true) 与并发 PATCH /status、DELETE 之间的 AB-BA 死锁。
+        mutationGuardService.lockRoot(id);
         updatePayment(id, request.audit() ? withStatus(request, StatusConstants.DRAFT) : request,
                 expectedVersion);
         if (request.audit()) {

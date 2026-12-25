@@ -93,6 +93,20 @@ class SalesReturnWorkflowServiceTest {
     }
 
     @Test
+    void afterStatusChanged_shouldPropagateInsufficientInventoryExceptionOnReverseAudit() {
+        SalesReturn salesReturn = entity(StatusConstants.AUDITED);
+        Mockito.doThrow(new com.leo.erp.common.error.BusinessException(
+                        com.leo.erp.common.error.ErrorCode.BUSINESS_ERROR, "库存不足，无法撤销入库"))
+                .when(inventoryCommand)
+                .softDeleteBySource(InventorySourceDocumentType.SALES_RETURN.name(), 5L);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> service.afterStatusChanged(salesReturn, StatusConstants.AUDITED, StatusConstants.DRAFT))
+                .isInstanceOf(com.leo.erp.common.error.BusinessException.class)
+                .hasMessageContaining("库存不足，无法撤销入库");
+    }
+
+    @Test
     void publishDeleted_shouldRevertReversalSoftDeleteInventoryAndPublish() {
         SalesReturn salesReturn = entity(StatusConstants.DRAFT);
 

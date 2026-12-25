@@ -132,6 +132,48 @@ class FinanceOverviewQueryRepositoryTest {
                 .contains("opening.cutoff_date <= :asOfDate");
     }
 
+    @Test
+    void overview_cashReversalBranchesShouldExplicitlyFilterCounterpartyType() throws Exception {
+        stubPageQueryWithResultSet(pageResultSet(1L, new BigDecimal("100.00")));
+
+        repository.overview(filter(), new PageQuery(0, 30, null, null));
+
+        String sql = capturePageSql().getValue();
+        int paymentReversalIdx = sql.indexOf("reversal.original_payment_id IS NOT NULL");
+        int receiptReversalIdx = sql.indexOf("reversal.original_receipt_id IS NOT NULL");
+        assertThat(paymentReversalIdx).isPositive();
+        assertThat(receiptReversalIdx).isGreaterThan(paymentReversalIdx);
+        assertThat(sql.substring(sql.indexOf("FROM fm_cash_reversal"), paymentReversalIdx))
+                .contains("reversal.counterparty_type = '供应商'");
+        assertThat(sql.substring(paymentReversalIdx, receiptReversalIdx))
+                .contains("reversal.counterparty_type = '供应商'");
+    }
+
+    @Test
+    void v224Migration_shouldDropFiveV96IndexesAndRecreateWithEnglishStatusCodes() throws Exception {
+        String migrationSql = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/migration/V224__rebuild_finance_overview_status_indexes.sql"));
+        String executableSql = migrationSql.lines()
+                .filter(line -> !line.trim().startsWith("--"))
+                .collect(java.util.stream.Collectors.joining("\n"));
+
+        assertThat(executableSql)
+                .contains("DROP INDEX IF EXISTS public.idx_so_sales_outbound_finance_overview_v96")
+                .contains("DROP INDEX IF EXISTS public.idx_po_purchase_inbound_finance_overview_v96")
+                .contains("DROP INDEX IF EXISTS public.idx_lg_freight_bill_finance_overview_v96")
+                .contains("DROP INDEX IF EXISTS public.idx_fm_receipt_finance_overview_v96")
+                .contains("DROP INDEX IF EXISTS public.idx_fm_payment_finance_overview_v96")
+                .contains("CREATE INDEX IF NOT EXISTS idx_so_sales_outbound_finance_overview_v224")
+                .contains("CREATE INDEX IF NOT EXISTS idx_po_purchase_inbound_finance_overview_v224")
+                .contains("CREATE INDEX IF NOT EXISTS idx_lg_freight_bill_finance_overview_v224")
+                .contains("CREATE INDEX IF NOT EXISTS idx_fm_receipt_finance_overview_v224")
+                .contains("CREATE INDEX IF NOT EXISTS idx_fm_payment_finance_overview_v224")
+                .contains("WHERE deleted_flag = FALSE AND status = 'AUDITED'")
+                .contains("WHERE deleted_flag = FALSE AND status IN ('AUDITED', 'INBOUND_COMPLETED')")
+                .doesNotContain("已审核")
+                .doesNotContain("完成入库");
+    }
+
     /** 核心优化：常规路径下汇总与总数由同一次查询的窗口列提供，不再额外执行统计查询。 */
     @Test
     void overview_shouldReturnSummaryAndTotalFromSingleQuery() throws Exception {

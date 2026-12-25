@@ -266,6 +266,8 @@ class InventoryTransactionServiceTest {
         transaction.setAmount(new BigDecimal("20000.00"));
         when(repository.findBySourceDocumentTypeAndSourceDocumentIdAndDeletedFlagFalse(
                 "PURCHASE_INBOUND", 5L)).thenReturn(List.of(transaction));
+        when(balanceReader.currentBalance(100L, 3L))
+                .thenReturn(new InventoryBalanceTotals(5L, new BigDecimal("20000.00")));
 
         service.softDeleteBySource("PURCHASE_INBOUND", 5L);
 
@@ -276,6 +278,93 @@ class InventoryTransactionServiceTest {
                 argThat(value -> value.compareTo(new BigDecimal("-20000.00")) == 0));
         verify(repository).saveAll(List.of(transaction));
         verify(repository).flush();
+    }
+
+    @Test
+    void softDeleteBySource_shouldRejectPositiveInboundReversalWhenBalanceInsufficient() {
+        InventoryTransaction transaction = new InventoryTransaction();
+        transaction.setId(9L);
+        transaction.setMaterialId(100L);
+        transaction.setMaterialCode("M001");
+        transaction.setWarehouseId(3L);
+        transaction.setWarehouseName("库房B");
+        transaction.setDirection((short) 1);
+        transaction.setQuantity(5);
+        transaction.setAmount(new BigDecimal("20000.00"));
+        when(repository.findBySourceDocumentTypeAndSourceDocumentIdAndDeletedFlagFalse(
+                "PURCHASE_INBOUND", 5L)).thenReturn(List.of(transaction));
+        when(balanceReader.currentBalance(100L, 3L))
+                .thenReturn(new InventoryBalanceTotals(3L, new BigDecimal("12000.00")));
+
+        assertThatThrownBy(() -> service.softDeleteBySource("PURCHASE_INBOUND", 5L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("库存不足，无法撤销入库")
+                .hasMessageContaining("当前可用 3 件")
+                .hasMessageContaining("本次需回退 5 件")
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(com.leo.erp.common.error.ErrorCode.BUSINESS_ERROR));
+
+        assertThat(transaction.isDeletedFlag()).isFalse();
+        verify(snapshotRepository, never()).applyDelta(any(), any(), any(), any(), any(), anyInt(), any());
+        verify(repository, never()).saveAll(any());
+    }
+
+    @Test
+    void softDeleteBySource_shouldRejectSalesReturnReversalWhenAggregatedDimensionExceedsBalance() {
+        InventoryTransaction line1 = new InventoryTransaction();
+        line1.setId(10L);
+        line1.setMaterialId(100L);
+        line1.setMaterialCode("M001");
+        line1.setWarehouseId(3L);
+        line1.setWarehouseName("库房B");
+        line1.setDirection((short) 1);
+        line1.setQuantity(6);
+        line1.setAmount(new BigDecimal("18000.00"));
+        InventoryTransaction line2 = new InventoryTransaction();
+        line2.setId(11L);
+        line2.setMaterialId(100L);
+        line2.setMaterialCode("M001");
+        line2.setWarehouseId(3L);
+        line2.setWarehouseName("库房B");
+        line2.setDirection((short) 1);
+        line2.setQuantity(6);
+        line2.setAmount(new BigDecimal("18000.00"));
+        when(repository.findBySourceDocumentTypeAndSourceDocumentIdAndDeletedFlagFalse(
+                "SALES_RETURN", 7L)).thenReturn(List.of(line1, line2));
+        // 单行 6 <= 10，但同维度合计需回退 12 > 10，必须整单拒绝
+        when(balanceReader.currentBalance(100L, 3L))
+                .thenReturn(new InventoryBalanceTotals(10L, new BigDecimal("30000.00")));
+
+        assertThatThrownBy(() -> service.softDeleteBySource("SALES_RETURN", 7L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("当前可用 10 件")
+                .hasMessageContaining("本次需回退 12 件");
+
+        verify(snapshotRepository, never()).applyDelta(any(), any(), any(), any(), any(), anyInt(), any());
+        verify(repository, never()).saveAll(any());
+    }
+
+    @Test
+    void softDeleteBySource_shouldAllowSalesOutboundReversalEvenWhenBalanceZero() {
+        InventoryTransaction outbound = new InventoryTransaction();
+        outbound.setId(12L);
+        outbound.setMaterialId(100L);
+        outbound.setMaterialCode("M001");
+        outbound.setWarehouseId(3L);
+        outbound.setWarehouseName("库房B");
+        outbound.setDirection((short) -1);
+        outbound.setQuantity(4);
+        outbound.setAmount(new BigDecimal("-12000.00"));
+        when(repository.findBySourceDocumentTypeAndSourceDocumentIdAndDeletedFlagFalse(
+                "SALES_OUTBOUND", 8L)).thenReturn(List.of(outbound));
+
+        service.softDeleteBySource("SALES_OUTBOUND", 8L);
+
+        assertThat(outbound.isDeletedFlag()).isTrue();
+        verify(balanceReader, never()).currentBalance(any(), any());
+        verify(snapshotRepository).applyDelta(
+                eq(100L), eq(3L), eq("M001"), eq("库房B"), eq(null), eq(4),
+                argThat(value -> value.compareTo(new BigDecimal("12000.00")) == 0));
     }
 
     @Test
@@ -320,12 +409,16 @@ class InventoryTransactionServiceTest {
         transaction.setAmount(new BigDecimal("20000.00"));
         when(repository.findBySourceDocumentTypeAndSourceDocumentIdAndDeletedFlagFalse(
                 "PURCHASE_INBOUND", 5L)).thenReturn(List.of(transaction));
+        when(balanceReader.currentBalance(100L, 3L))
+                .thenReturn(new InventoryBalanceTotals(5L, new BigDecimal("20000.00")));
 
         service.softDeleteBySource("PURCHASE_INBOUND", 5L);
 
-        InOrder order = inOrder(lockService);
+        InOrder order = inOrder(lockService, balanceReader, snapshotRepository);
         order.verify(lockService).lockBackfillSharedTxScoped();
         order.verify(lockService).lockAll(any());
+        order.verify(balanceReader).currentBalance(100L, 3L);
+        order.verify(snapshotRepository).applyDelta(any(), any(), any(), any(), any(), anyInt(), any());
     }
 
     private InventoryTransaction captureSaved() {

@@ -163,6 +163,7 @@ public class FinanceOverviewQueryRepository {
                 FROM fm_cash_reversal reversal
                 WHERE reversal.deleted_flag = FALSE
                   AND reversal.status = 'AUDITED'
+                  AND reversal.counterparty_type = '供应商'
                   AND reversal.original_payment_id IS NOT NULL
                   AND reversal.settlement_company_id = :settlementCompanyId
                   AND reversal.reversal_date <= :asOfDate
@@ -181,6 +182,7 @@ public class FinanceOverviewQueryRepository {
                 FROM fm_cash_reversal reversal
                 WHERE reversal.deleted_flag = FALSE
                   AND reversal.status = 'AUDITED'
+                  AND reversal.counterparty_type = '供应商'
                   AND reversal.original_receipt_id IS NOT NULL
                   AND reversal.settlement_company_id = :settlementCompanyId
                   AND reversal.reversal_date <= :asOfDate

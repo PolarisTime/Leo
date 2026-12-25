@@ -29,29 +29,52 @@ public class StatementSettlementMutationGuard {
         }
         // 收付款审核以对账单行锁串行化；这里先锁同一行再计数，封死 check-then-act 窗口
         lockStatementRow(statementType, statementId);
-        long allocationCount = switch (statementType) {
+        long settledCount = countAllocations(statementType, statementId, settledStatus(statementType));
+        if (settledCount > 0) {
+            throw new BusinessException(
+                    ErrorCode.BUSINESS_ERROR,
+                    statementType.displayName()
+                            + "已存在"
+                            + statementType.settlementLabel()
+                            + "核销，不能"
+                            + action
+                            + "，请先反核销对应收付款单"
+            );
+        }
+        long draftCount = countAllocations(statementType, statementId, StatusConstants.DRAFT);
+        if (draftCount > 0) {
+            throw new BusinessException(
+                    ErrorCode.BUSINESS_ERROR,
+                    statementType.displayName()
+                            + "已存在草稿"
+                            + statementType.voucherLabel()
+                            + "引用，不能"
+                            + action
+                            + "，请先删除或调整对应草稿"
+                            + statementType.voucherLabel()
+            );
+        }
+    }
+
+    private long countAllocations(StatementType statementType, Long statementId, String status) {
+        return switch (statementType) {
             case FREIGHT -> settlementAllocationPort.countPaymentAllocations(
                     statementId,
                     statementType.businessType(),
-                    StatementSettlementSyncService.PAYMENT_STATUS_SETTLED
+                    status
             );
             case CUSTOMER -> settlementAllocationPort.countReceiptAllocations(
                     statementId,
-                    StatementSettlementSyncService.RECEIPT_STATUS_SETTLED
+                    status
             );
         };
-        if (allocationCount <= 0) {
-            return;
-        }
-        throw new BusinessException(
-                ErrorCode.BUSINESS_ERROR,
-                statementType.displayName()
-                        + "已存在"
-                        + statementType.settlementLabel()
-                        + "核销，不能"
-                        + action
-                        + "，请先反核销对应收付款单"
-        );
+    }
+
+    private static String settledStatus(StatementType statementType) {
+        return switch (statementType) {
+            case FREIGHT -> StatementSettlementSyncService.PAYMENT_STATUS_SETTLED;
+            case CUSTOMER -> StatementSettlementSyncService.RECEIPT_STATUS_SETTLED;
+        };
     }
 
     private void lockStatementRow(StatementType statementType, Long statementId) {
@@ -75,16 +98,18 @@ public class StatementSettlementMutationGuard {
     }
 
     public enum StatementType {
-        CUSTOMER("客户对账单", StatusConstants.RECEIVED, null),
-        FREIGHT("物流对账单", StatusConstants.PAID, "物流商");
+        CUSTOMER("客户对账单", "已收款", "收款单", null),
+        FREIGHT("物流对账单", "已付款", "付款单", "物流商");
 
         private final String displayName;
         private final String settlementLabel;
+        private final String voucherLabel;
         private final String businessType;
 
-        StatementType(String displayName, String settlementLabel, String businessType) {
+        StatementType(String displayName, String settlementLabel, String voucherLabel, String businessType) {
             this.displayName = displayName;
             this.settlementLabel = settlementLabel;
+            this.voucherLabel = voucherLabel;
             this.businessType = businessType;
         }
 
@@ -94,6 +119,10 @@ public class StatementSettlementMutationGuard {
 
         String settlementLabel() {
             return settlementLabel;
+        }
+
+        String voucherLabel() {
+            return voucherLabel;
         }
 
         String businessType() {

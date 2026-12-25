@@ -344,4 +344,27 @@ class ReceiptServiceTest {
                 .containsExactly("6222000011223344", "6222000055667788");
         verify(companySettingService, times(1)).settlementAccountSnapshots(anyCollection());
     }
+
+    @Test
+    void update_withAudit_shouldLockReceiptRootBeforeStatementSourcesToPreventAbBaDeadlock() {
+        Receipt receipt = entity(StatusConstants.DRAFT);
+        receipt.setVersion(1L);
+        givenExistingEntity(receipt);
+        when(receiptRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(receiptMapper.toResponse(receipt)).thenReturn(response());
+        when(allocationResponseAssembler.toResponses(receipt)).thenReturn(List.of());
+
+        ReceiptRequest request = new ReceiptRequest(
+                "RC001", "客户", 10L, "C001", "客户A", "CUSTOMER_STATEMENT_SETTLEMENT",
+                10L, "C001", "客户A", 20L, "项目A", 1L, "主体A", 2L, 300L,
+                LocalDate.of(2026, 9, 1), "银行转账", new BigDecimal("100.00"),
+                StatusConstants.DRAFT, "操作员", null, List.of(), true);
+
+        service.update(ID, request, 1L);
+
+        InOrder inOrder = inOrder(receiptRepository, sourceAllocationLockService, applyService);
+        inOrder.verify(receiptRepository).findByIdAndDeletedFlagFalseForUpdate(ID);
+        inOrder.verify(sourceAllocationLockService).lockStatementSources(List.of(300L), List.of());
+        inOrder.verify(applyService).apply(eq(receipt), any(), any());
+    }
 }

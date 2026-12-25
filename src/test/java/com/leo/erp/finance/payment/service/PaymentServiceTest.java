@@ -244,4 +244,29 @@ class PaymentServiceTest {
         inOrder.verify(paymentRepository).save(payment);
         inOrder.verify(settlementSyncService).syncLinkedStatements(payment);
     }
+
+    @Test
+    void update_withAudit_shouldLockPaymentRootBeforeAllocationStatementsToPreventAbBaDeadlock() {
+        Payment payment = entity(StatusConstants.DRAFT);
+        payment.setVersion(1L);
+        givenExistingEntity(payment);
+        when(paymentRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        PaymentResponse response = mock(PaymentResponse.class);
+        when(responseAssembler.toDetailResponse(eq(payment), any())).thenReturn(response);
+
+        PaymentRequest auditRequest = new PaymentRequest(
+                "PAY001", "物流商", 10L, "STATEMENT_SETTLEMENT",
+                "C001", "承运商A", 500L, null, null, null, null,
+                1L, "主体A", 2L, LocalDate.of(2026, 9, 1), "银行转账",
+                new BigDecimal("100.00"), StatusConstants.DRAFT, "操作员", null, List.of(), true);
+
+        PaymentResponse result = service.update(ID, auditRequest, 1L);
+
+        assertThat(result).isSameAs(response);
+        InOrder inOrder = inOrder(mutationGuardService, applyService, paymentRepository);
+        inOrder.verify(mutationGuardService).lockRoot(ID);
+        inOrder.verify(mutationGuardService).lockAllocationStatements(eq(payment), any());
+        inOrder.verify(applyService).apply(eq(payment), any(), any());
+        inOrder.verify(paymentRepository).save(payment);
+    }
 }
