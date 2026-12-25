@@ -40,12 +40,18 @@ public class OperationLogRequestBodySanitizer {
     private static final String MASK = "***";
 
     /**
-     * 敏感键集合(比较前会去掉 {@code _ - 空格} 并转小写)。
-     * 覆盖登录/令牌/客户端凭证等常见字段, 与 {@code password/token/accessToken/refreshToken/secret/authorization} 契约一致。
+     * 敏感键子串列表(比较前会去掉 {@code _ - 空格} 并转小写)。
+     * 使用子串匹配覆盖 {@code currentPassword/newPassword/oldPassword/api_key/private_key/sessionCookie}
+     * 等所有派生字段, 防止修改密码或重置密码接口的明文密码落入操作日志。
      */
-    private static final Set<String> SENSITIVE_KEYS = Set.of(
-            "password", "passwd", "pwd", "token", "accesstoken", "refreshtoken",
-            "secret", "clientsecret", "authorization", "apikey"
+    private static final Set<String> SENSITIVE_KEY_SUBSTRINGS = Set.of(
+            "password", "passwd", "secret", "token", "apikey",
+            "cookie", "credential", "privatekey"
+    );
+
+    /** 短词敏感键采用精确匹配, 避免误伤 {@code authType}/{@code author} 等业务字段。 */
+    private static final Set<String> SENSITIVE_EXACT_KEYS = Set.of(
+            "pwd", "authorization", "auth"
     );
 
     private final ObjectMapper objectMapper;
@@ -147,7 +153,15 @@ public class OperationLogRequestBodySanitizer {
             return false;
         }
         String normalized = key.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "").replace(" ", "");
-        return SENSITIVE_KEYS.contains(normalized);
+        if (SENSITIVE_EXACT_KEYS.contains(normalized)) {
+            return true;
+        }
+        for (String substring : SENSITIVE_KEY_SUBSTRINGS) {
+            if (normalized.contains(substring)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

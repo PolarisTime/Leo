@@ -2,6 +2,7 @@ package com.leo.erp.common.idempotent;
 
 import com.leo.erp.common.api.ApiErrorResponseWriter;
 import com.leo.erp.common.error.ErrorCode;
+import com.leo.erp.common.web.ResourceVersionPrecondition;
 import com.leo.erp.security.support.SecurityPrincipal;
 import lombok.extern.slf4j.Slf4j;
 import jakarta.servlet.FilterChain;
@@ -49,7 +50,8 @@ public class HttpIdempotencyFilter extends OncePerRequestFilter {
             HttpHeaders.CONTENT_DISPOSITION,
             HttpHeaders.LOCATION,
             HttpHeaders.ETAG,
-            HttpHeaders.CACHE_CONTROL
+            HttpHeaders.CACHE_CONTROL,
+            ResourceVersionPrecondition.HEADER
     );
     private final HttpIdempotencyService idempotencyService;
     private final ApiErrorResponseWriter errorResponseWriter;

@@ -5,11 +5,16 @@ import com.leo.erp.common.support.ModuleCatalog;
 import com.leo.erp.search.repository.GlobalSearchDocument;
 import com.leo.erp.search.repository.GlobalSearchDocumentRepository;
 import com.leo.erp.search.web.GlobalSearchResponse;
+import com.leo.erp.security.permission.PermissionChecker;
+import com.leo.erp.security.permission.PermissionCodes;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +32,19 @@ public class GlobalSearchService {
             ModuleKeys.FREIGHT_STATEMENT,
             ModuleKeys.RECEIPT,
             ModuleKeys.PAYMENT
+    );
+
+    /** 模块键到对应只读权限码的映射：全局搜索结果只能包含当前主体有权读取的模块。 */
+    private static final Map<String, String> MODULE_READ_PERMISSIONS = Map.ofEntries(
+            Map.entry(ModuleKeys.PURCHASE_ORDER, PermissionCodes.PURCHASE_ORDERS_READ),
+            Map.entry(ModuleKeys.PURCHASE_INBOUND, PermissionCodes.PURCHASE_INBOUNDS_READ),
+            Map.entry(ModuleKeys.SALES_ORDER, PermissionCodes.SALES_ORDERS_READ),
+            Map.entry(ModuleKeys.SALES_OUTBOUND, PermissionCodes.SALES_OUTBOUNDS_READ),
+            Map.entry(ModuleKeys.FREIGHT_BILL, PermissionCodes.FREIGHT_BILLS_READ),
+            Map.entry(ModuleKeys.CUSTOMER_STATEMENT, PermissionCodes.CUSTOMER_STATEMENTS_READ),
+            Map.entry(ModuleKeys.FREIGHT_STATEMENT, PermissionCodes.FREIGHT_STATEMENTS_READ),
+            Map.entry(ModuleKeys.RECEIPT, PermissionCodes.RECEIPTS_READ),
+            Map.entry(ModuleKeys.PAYMENT, PermissionCodes.PAYMENTS_READ)
     );
 
     private final GlobalSearchDocumentRepository documentRepository;
@@ -72,12 +90,27 @@ public class GlobalSearchService {
     }
 
     private List<String> resolveModuleKeys(Set<String> requestedModuleKeys) {
-        if (requestedModuleKeys == null || requestedModuleKeys.isEmpty()) {
-            return DEFAULT_MODULE_KEYS;
+        List<String> candidates = (requestedModuleKeys == null || requestedModuleKeys.isEmpty())
+                ? DEFAULT_MODULE_KEYS
+                : DEFAULT_MODULE_KEYS.stream()
+                        .filter(requestedModuleKeys::contains)
+                        .toList();
+        if (!hasAuthenticatedContext()) {
+            return candidates;
         }
-        return DEFAULT_MODULE_KEYS.stream()
-                .filter(requestedModuleKeys::contains)
+        return candidates.stream()
+                .filter(this::canReadModule)
                 .toList();
+    }
+
+    private boolean canReadModule(String moduleKey) {
+        String requiredPermission = MODULE_READ_PERMISSIONS.get(moduleKey);
+        return requiredPermission != null && PermissionChecker.hasCurrent(requiredPermission);
+    }
+
+    private static boolean hasAuthenticatedContext() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null && authentication.isAuthenticated();
     }
 
     private Set<String> normalizeModuleKeys(List<String> moduleKeys) {

@@ -165,6 +165,50 @@ class HttpIdempotencyFilterTest {
         assertThat(response.getContentAsString()).isEqualTo(JSON_BODY);
     }
 
+    @Test
+    void firstWriteWithResourceVersion_shouldCacheAndReplayResourceVersionHeader() throws Exception {
+        when(idempotencyService.start(anyString(), anyString(), any(Duration.class)))
+                .thenReturn(HttpIdempotencyService.Decision.acquired());
+        when(idempotencyService.markCompleted(anyString(), anyString(), any(Duration.class), any()))
+                .thenReturn(true);
+
+        MockHttpServletRequest firstRequest = new MockHttpServletRequest("PUT", "/api/v2.0/quote-sheets/9");
+        firstRequest.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        firstRequest.setContent("{\"name\":\"demo\"}".getBytes(StandardCharsets.UTF_8));
+        firstRequest.addHeader(HttpIdempotencyFilter.HEADER, IDEMPOTENCY_KEY);
+        MockHttpServletResponse firstResponse = new MockHttpServletResponse();
+
+        filter.doFilter(firstRequest, firstResponse, (req, res) -> {
+            HttpServletResponse httpRes = (HttpServletResponse) res;
+            httpRes.setStatus(200);
+            httpRes.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            httpRes.setHeader(com.leo.erp.common.web.ResourceVersionPrecondition.HEADER, "7");
+            httpRes.getWriter().write(JSON_BODY);
+        });
+
+        ArgumentCaptor<HttpIdempotencyService.CachedResponse> captor =
+                ArgumentCaptor.forClass(HttpIdempotencyService.CachedResponse.class);
+        verify(idempotencyService).markCompleted(anyString(), anyString(), any(Duration.class), captor.capture());
+        HttpIdempotencyService.CachedResponse cached = captor.getValue();
+        assertThat(cached.headers())
+                .containsEntry(com.leo.erp.common.web.ResourceVersionPrecondition.HEADER, "7");
+
+        when(idempotencyService.start(anyString(), anyString(), any(Duration.class)))
+                .thenReturn(HttpIdempotencyService.Decision.duplicateCompleted(cached));
+        MockHttpServletRequest replayRequest = new MockHttpServletRequest("PUT", "/api/v2.0/quote-sheets/9");
+        replayRequest.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        replayRequest.setContent("{\"name\":\"demo\"}".getBytes(StandardCharsets.UTF_8));
+        replayRequest.addHeader(HttpIdempotencyFilter.HEADER, IDEMPOTENCY_KEY);
+        MockHttpServletResponse replayResponse = new MockHttpServletResponse();
+
+        filter.doFilter(replayRequest, replayResponse, (req, res) -> { });
+
+        assertThat(replayResponse.getStatus()).isEqualTo(200);
+        assertThat(replayResponse.getHeader(com.leo.erp.common.web.ResourceVersionPrecondition.HEADER))
+                .isEqualTo("7");
+        assertThat(replayResponse.getContentAsString()).isEqualTo(JSON_BODY);
+    }
+
     private MockMultipartHttpServletRequest multipartRequest(String idempotencyKey, String fileContent) {
         MockMultipartHttpServletRequest request = new MockMultipartHttpServletRequest();
         request.setMethod("POST");

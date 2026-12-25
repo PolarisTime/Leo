@@ -44,13 +44,17 @@ public final class StatusTransitionPermissionGuard {
             Map.entry(ModuleKeys.PAYMENT, PermissionCodes.PAYMENTS_AUDIT)
     );
 
-    /** 自「已审核」退回「草稿」(反审核) 时所需的动作权限。 */
+    /** 自「已审核」退回「草稿」(反审核) 时所需的动作权限；无独立 :unaudit 码的物流单/物流对账单同口径要求 :audit。 */
     private static final Map<String, String> UNAUDIT_PERMISSIONS = Map.ofEntries(
             Map.entry(ModuleKeys.SALES_ORDER, PermissionCodes.SALES_ORDERS_UNAUDIT),
             Map.entry(ModuleKeys.SALES_OUTBOUND, PermissionCodes.SALES_OUTBOUNDS_UNAUDIT),
             Map.entry(ModuleKeys.SALES_RETURN, PermissionCodes.SALES_RETURNS_UNAUDIT),
             Map.entry(ModuleKeys.PURCHASE_ORDER, PermissionCodes.PURCHASE_ORDERS_UNAUDIT),
-            Map.entry(ModuleKeys.PURCHASE_INBOUND, PermissionCodes.PURCHASE_INBOUNDS_UNAUDIT)
+            Map.entry(ModuleKeys.PURCHASE_INBOUND, PermissionCodes.PURCHASE_INBOUNDS_UNAUDIT),
+            // 物流单与物流对账单未设独立 :unaudit 权限码，反审核（已审核 → 草稿）与正向审核同口径要求 :audit，
+            // 与 REVERSE_CONFIRM_PERMISSIONS / REVERSE_COMPLETE_PERMISSIONS 一致，防止仅持 :update 的主体绕过反审核控制。
+            Map.entry(ModuleKeys.FREIGHT_BILL, PermissionCodes.FREIGHT_BILLS_AUDIT),
+            Map.entry(ModuleKeys.FREIGHT_STATEMENT, PermissionCodes.FREIGHT_STATEMENTS_AUDIT)
     );
 
     /** 目标状态为「已确认」时所需的动作权限。 */
@@ -107,8 +111,10 @@ public final class StatusTransitionPermissionGuard {
         if (DocumentStatus.AUDITED.code().equals(toStatus)) {
             return AUDIT_PERMISSIONS.get(moduleKey);
         }
-        if (DocumentStatus.AUDITED.code().equals(fromStatus)
-                && DocumentStatus.DRAFT.code().equals(toStatus)) {
+        if (DocumentStatus.DRAFT.code().equals(toStatus)
+                && (DocumentStatus.AUDITED.code().equals(fromStatus)
+                || (ModuleKeys.PURCHASE_INBOUND.equals(moduleKey)
+                && DocumentStatus.INBOUND_COMPLETED.code().equals(fromStatus)))) {
             return UNAUDIT_PERMISSIONS.get(moduleKey);
         }
         if (DocumentStatus.CONFIRMED.code().equals(toStatus)) {

@@ -6,10 +6,14 @@ import com.leo.erp.common.error.ErrorCode;
 import com.leo.erp.search.flow.web.dto.DocumentFlowLink;
 import com.leo.erp.search.flow.web.dto.DocumentFlowNode;
 import com.leo.erp.search.flow.web.dto.DocumentFlowResponse;
+import com.leo.erp.security.permission.PermissionChecker;
+import com.leo.erp.security.permission.PermissionCodes;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -49,6 +53,16 @@ public class DocumentFlowService {
     public static final String TYPE_SALES_OUTBOUND = ModuleKeys.SALES_OUTBOUND;
     public static final String TYPE_SALES_RETURN = ModuleKeys.SALES_RETURN;
     public static final String TYPE_FREIGHT_BILL = ModuleKeys.FREIGHT_BILL;
+
+    /** 单据流覆盖的六类单据与其只读权限码映射：无权限的模块不查表、不扩展、不返回。 */
+    private static final Map<String, String> MODULE_READ_PERMISSIONS = Map.of(
+            TYPE_PURCHASE_ORDER, PermissionCodes.PURCHASE_ORDERS_READ,
+            TYPE_PURCHASE_INBOUND, PermissionCodes.PURCHASE_INBOUNDS_READ,
+            TYPE_SALES_ORDER, PermissionCodes.SALES_ORDERS_READ,
+            TYPE_SALES_OUTBOUND, PermissionCodes.SALES_OUTBOUNDS_READ,
+            TYPE_SALES_RETURN, PermissionCodes.SALES_RETURNS_READ,
+            TYPE_FREIGHT_BILL, PermissionCodes.FREIGHT_BILLS_READ
+    );
 
     private static final Pattern REFERENCE_SPLITTER = Pattern.compile("[,，、;；\\s]+");
 
@@ -138,7 +152,8 @@ public class DocumentFlowService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                     "单号长度不能超过 " + MAX_DOCUMENT_NO_LENGTH + " 个字符");
         }
-        List<FlowNode> seeds = findSeeds(target);
+        Set<String> readableTypes = resolveReadableTypes();
+        List<FlowNode> seeds = findSeeds(target, readableTypes);
         if (seeds.isEmpty()) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "未找到单号对应的单据: " + target);
         }
@@ -158,7 +173,10 @@ public class DocumentFlowService {
                 break;
             }
             List<FlowNode> nextLayer = new ArrayList<>();
-            for (FlowEdge edge : expandLayer(currentLayer)) {
+            for (FlowEdge edge : expandLayer(currentLayer, readableTypes)) {
+                if (!readableTypes.contains(edge.from().type()) || !readableTypes.contains(edge.to().type())) {
+                    continue;
+                }
                 if (!nodes.containsKey(edge.from().key())) {
                     if (nodes.size() >= MAX_NODES) {
                         truncated = true;
@@ -197,20 +215,56 @@ public class DocumentFlowService {
                     metric.quantity(), metric.weight()));
         }
 
+        boolean salesOrderAmountReadable = canReadSalesOrderAmount();
         List<DocumentFlowNode> nodeList = nodes.values().stream()
                 .map(node -> new DocumentFlowNode(
                         node.type(), node.id(), node.no(), node.status(),
-                        node.amount(), node.weight(), node.date()))
+                        maskAmountIfRestricted(node, salesOrderAmountReadable),
+                        node.weight(), node.date()))
                 .toList();
         return new DocumentFlowResponse(
                 target, nodeList, List.copyOf(linkList), truncated);
     }
 
-    private List<FlowNode> findSeeds(String no) {
-        List<FlowNode> seeds = new ArrayList<>();
-        for (String type : List.of(
+    private Set<String> resolveReadableTypes() {
+        List<String> allTypes = List.of(
                 TYPE_PURCHASE_ORDER, TYPE_PURCHASE_INBOUND, TYPE_SALES_ORDER,
-                TYPE_SALES_OUTBOUND, TYPE_SALES_RETURN, TYPE_FREIGHT_BILL)) {
+                TYPE_SALES_OUTBOUND, TYPE_SALES_RETURN, TYPE_FREIGHT_BILL);
+        if (!hasAuthenticatedContext()) {
+            return new LinkedHashSet<>(allTypes);
+        }
+        Set<String> allowed = new LinkedHashSet<>();
+        for (String type : allTypes) {
+            String requiredPermission = MODULE_READ_PERMISSIONS.get(type);
+            if (requiredPermission != null && PermissionChecker.hasCurrent(requiredPermission)) {
+                allowed.add(type);
+            }
+        }
+        return allowed;
+    }
+
+    private boolean canReadSalesOrderAmount() {
+        if (!hasAuthenticatedContext()) {
+            return true;
+        }
+        return PermissionChecker.hasCurrent(PermissionCodes.SALES_ORDERS_READ_AMOUNT);
+    }
+
+    private static BigDecimal maskAmountIfRestricted(FlowNode node, boolean salesOrderAmountReadable) {
+        if (TYPE_SALES_ORDER.equals(node.type()) && !salesOrderAmountReadable) {
+            return null;
+        }
+        return node.amount();
+    }
+
+    private static boolean hasAuthenticatedContext() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null && authentication.isAuthenticated();
+    }
+
+    private List<FlowNode> findSeeds(String no, Set<String> readableTypes) {
+        List<FlowNode> seeds = new ArrayList<>();
+        for (String type : readableTypes) {
             findByNo(type, no).ifPresent(seeds::add);
         }
         return seeds;
@@ -224,7 +278,7 @@ public class DocumentFlowService {
     }
 
     /** 按层展开：同层同类型的引用反查与按单号查询合并为批量 SQL, 消除逐节点 N+1。 */
-    private List<FlowEdge> expandLayer(List<FlowNode> layer) {
+    private List<FlowEdge> expandLayer(List<FlowNode> layer, Set<String> readableTypes) {
         Map<String, List<FlowNode>> byType = new LinkedHashMap<>();
         for (FlowNode node : layer) {
             byType.computeIfAbsent(node.type(), key -> new ArrayList<>()).add(node);
@@ -238,33 +292,67 @@ public class DocumentFlowService {
         List<FlowNode> freightBills = byType.getOrDefault(TYPE_FREIGHT_BILL, List.of());
 
         if (!purchaseOrders.isEmpty()) {
-            addReferencingEdges(purchaseOrders, TYPE_PURCHASE_INBOUND, "purchase_order_no", LINK_INBOUND, edges);
-            addReferencingEdges(purchaseOrders, TYPE_SALES_ORDER, "purchase_order_no", LINK_SALES, edges);
+            if (readableTypes.contains(TYPE_PURCHASE_INBOUND)) {
+                addReferencingEdges(purchaseOrders, TYPE_PURCHASE_INBOUND, "purchase_order_no", LINK_INBOUND, edges);
+            }
+            if (readableTypes.contains(TYPE_SALES_ORDER)) {
+                addReferencingEdges(purchaseOrders, TYPE_SALES_ORDER, "purchase_order_no", LINK_SALES, edges);
+            }
         }
         if (!purchaseInbounds.isEmpty()) {
-            addForwardEdges(purchaseInbounds, "purchase_order_no", TYPE_PURCHASE_ORDER, LINK_INBOUND, edges);
-            addReferencingEdges(purchaseInbounds, TYPE_SALES_ORDER, "purchase_inbound_no", LINK_SALES, edges);
+            if (readableTypes.contains(TYPE_PURCHASE_ORDER)) {
+                addForwardEdges(purchaseInbounds, "purchase_order_no", TYPE_PURCHASE_ORDER, LINK_INBOUND, edges);
+            }
+            if (readableTypes.contains(TYPE_SALES_ORDER)) {
+                addReferencingEdges(purchaseInbounds, TYPE_SALES_ORDER, "purchase_inbound_no", LINK_SALES, edges);
+            }
         }
         if (!salesOrders.isEmpty()) {
-            addForwardEdges(salesOrders, "purchase_inbound_no", TYPE_PURCHASE_INBOUND, LINK_SALES, edges);
-            addForwardEdges(salesOrders, "purchase_order_no", TYPE_PURCHASE_ORDER, LINK_SALES, edges);
-            addReferencingEdges(salesOrders, TYPE_SALES_OUTBOUND, "sales_order_no", LINK_OUTBOUND, edges);
-            addReferencingEdges(salesOrders, TYPE_SALES_RETURN, "sales_order_no", LINK_RETURN, edges);
-            addFreightBySalesOrderNoEdges(salesOrders, edges);
+            if (readableTypes.contains(TYPE_PURCHASE_INBOUND)) {
+                addForwardEdges(salesOrders, "purchase_inbound_no", TYPE_PURCHASE_INBOUND, LINK_SALES, edges);
+            }
+            if (readableTypes.contains(TYPE_PURCHASE_ORDER)) {
+                addForwardEdges(salesOrders, "purchase_order_no", TYPE_PURCHASE_ORDER, LINK_SALES, edges);
+            }
+            if (readableTypes.contains(TYPE_SALES_OUTBOUND)) {
+                addReferencingEdges(salesOrders, TYPE_SALES_OUTBOUND, "sales_order_no", LINK_OUTBOUND, edges);
+            }
+            if (readableTypes.contains(TYPE_SALES_RETURN)) {
+                addReferencingEdges(salesOrders, TYPE_SALES_RETURN, "sales_order_no", LINK_RETURN, edges);
+            }
+            if (readableTypes.contains(TYPE_FREIGHT_BILL)) {
+                addFreightBySalesOrderNoEdges(salesOrders, edges);
+            }
         }
         if (!salesOutbounds.isEmpty()) {
-            addForwardEdges(salesOutbounds, "sales_order_no", TYPE_SALES_ORDER, LINK_OUTBOUND, edges);
-            addReturnsByOutboundIdEdges(salesOutbounds, edges);
-            addFreightByOutboundIdEdges(salesOutbounds, edges);
+            if (readableTypes.contains(TYPE_SALES_ORDER)) {
+                addForwardEdges(salesOutbounds, "sales_order_no", TYPE_SALES_ORDER, LINK_OUTBOUND, edges);
+            }
+            if (readableTypes.contains(TYPE_SALES_RETURN)) {
+                addReturnsByOutboundIdEdges(salesOutbounds, edges);
+            }
+            if (readableTypes.contains(TYPE_FREIGHT_BILL)) {
+                addFreightByOutboundIdEdges(salesOutbounds, edges);
+            }
         }
         if (!salesReturns.isEmpty()) {
-            addForwardEdges(salesReturns, "sales_order_no", TYPE_SALES_ORDER, LINK_RETURN, edges);
-            addOutboundsByReturnIdEdges(salesReturns, edges);
-            addFreightByReturnIdEdges(salesReturns, edges);
+            if (readableTypes.contains(TYPE_SALES_ORDER)) {
+                addForwardEdges(salesReturns, "sales_order_no", TYPE_SALES_ORDER, LINK_RETURN, edges);
+            }
+            if (readableTypes.contains(TYPE_SALES_OUTBOUND)) {
+                addOutboundsByReturnIdEdges(salesReturns, edges);
+            }
+            if (readableTypes.contains(TYPE_FREIGHT_BILL)) {
+                addFreightByReturnIdEdges(salesReturns, edges);
+            }
         }
         if (!freightBills.isEmpty()) {
-            addFreightToSalesOrderEdges(freightBills, edges);
-            addOutboundsByFreightBillIdEdges(freightBills, edges);
+            if (readableTypes.contains(TYPE_SALES_ORDER)) {
+                addFreightToSalesOrderEdges(freightBills, edges);
+            }
+            if (readableTypes.contains(TYPE_SALES_OUTBOUND)) {
+                addOutboundsByFreightBillIdEdges(freightBills, edges);
+            }
         }
         return edges;
     }

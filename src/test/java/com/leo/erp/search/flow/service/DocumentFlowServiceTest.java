@@ -4,6 +4,9 @@ import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.search.flow.web.dto.DocumentFlowLink;
 import com.leo.erp.search.flow.web.dto.DocumentFlowNode;
 import com.leo.erp.search.flow.web.dto.DocumentFlowResponse;
+import com.leo.erp.security.permission.PermissionCodes;
+import com.leo.erp.security.support.SecurityPrincipal;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -13,10 +16,14 @@ import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -46,6 +53,20 @@ class DocumentFlowServiceTest {
 
     @Mock
     private NamedParameterJdbcTemplate jdbcTemplate;
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private void authenticate(String... authorities) {
+        var granted = Arrays.stream(authorities).map(SimpleGrantedAuthority::new).toList();
+        var auth = new UsernamePasswordAuthenticationToken(
+                SecurityPrincipal.authenticated(100L, "tester", 0L),
+                "n/a",
+                granted);
+        SecurityContextHolder.getContext().setAuthentication(auth);
+    }
 
     @BeforeEach
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -209,6 +230,52 @@ class DocumentFlowServiceTest {
         assertThat(outboundToFreight.toType()).isEqualTo("freight-bill");
         assertThat(outboundToFreight.quantity()).isNull();
         assertThat(outboundToFreight.weight()).isNull();
+    }
+
+    @Test
+    void documentFlow_hidesSeedWhenCallerLacksModuleReadPermission() {
+        authenticate(PermissionCodes.GLOBAL_SEARCH_READ, PermissionCodes.SALES_ORDERS_READ);
+
+        assertThatThrownBy(() -> new DocumentFlowService(jdbcTemplate).documentFlow("PO-1"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("未找到单号对应的单据");
+    }
+
+    @Test
+    void documentFlow_filtersUnauthorizedDownstreamModulesAndMasksSalesOrderAmount() {
+        authenticate(
+                PermissionCodes.GLOBAL_SEARCH_READ,
+                PermissionCodes.PURCHASE_ORDERS_READ,
+                PermissionCodes.PURCHASE_INBOUNDS_READ,
+                PermissionCodes.SALES_ORDERS_READ
+        );
+
+        DocumentFlowResponse response = new DocumentFlowService(jdbcTemplate).documentFlow("PO-1");
+
+        assertThat(response.nodes()).extracting(DocumentFlowNode::type)
+                .containsExactly("purchase-order", "purchase-inbound", "sales-order");
+        assertThat(response.links()).hasSize(2);
+        // 采购单与采购入库可见金额，销售订单缺 sales-orders:read:amount 权限时金额必须脱敏为 null
+        assertThat(response.nodes().get(0).amount()).isEqualByComparingTo(new BigDecimal("1000.00"));
+        assertThat(response.nodes().get(1).amount()).isEqualByComparingTo(new BigDecimal("1000.00"));
+        assertThat(response.nodes().get(2).amount()).isNull();
+    }
+
+    @Test
+    void documentFlow_revealsSalesOrderAmountWhenAmountPermissionGranted() {
+        authenticate(
+                PermissionCodes.GLOBAL_SEARCH_READ,
+                PermissionCodes.PURCHASE_ORDERS_READ,
+                PermissionCodes.PURCHASE_INBOUNDS_READ,
+                PermissionCodes.SALES_ORDERS_READ,
+                PermissionCodes.SALES_ORDERS_READ_AMOUNT
+        );
+
+        DocumentFlowResponse response = new DocumentFlowService(jdbcTemplate).documentFlow("PO-1");
+
+        assertThat(response.nodes()).extracting(DocumentFlowNode::type)
+                .containsExactly("purchase-order", "purchase-inbound", "sales-order");
+        assertThat(response.nodes().get(2).amount()).isEqualByComparingTo(new BigDecimal("1000.00"));
     }
 
     private static ResultSet row(long id, String no, String refValue) throws Exception {

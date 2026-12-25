@@ -93,4 +93,89 @@ class OperationLogRequestBodySanitizerTest {
         assertThat(sanitizer.sanitize(wrapper("GET", "{\"a\":1}", "application/json"))).isNull();
         assertThat(sanitizer.sanitize(wrapper("POST", "binary", "multipart/form-data; boundary=x"))).isNull();
     }
+
+    @Test
+    void masksPasswordChangeAndResetPayloads() throws IOException {
+        String changeBody = "{\"currentPassword\":\"OldPass!234\",\"newPassword\":\"NewPass!567\"}";
+        String changeSanitized = sanitizer.sanitize(wrapper("PUT", changeBody, "application/json"));
+        JsonNode changeNode = objectMapper.readTree(changeSanitized);
+        assertThat(changeNode.get("currentPassword").asText()).isEqualTo("***");
+        assertThat(changeNode.get("newPassword").asText()).isEqualTo("***");
+        assertThat(changeSanitized).doesNotContain("OldPass!234").doesNotContain("NewPass!567");
+
+        String resetBody = "{\"newPassword\":\"ResetPass!890\"}";
+        String resetSanitized = sanitizer.sanitize(wrapper("POST", resetBody, "application/json"));
+        JsonNode resetNode = objectMapper.readTree(resetSanitized);
+        assertThat(resetNode.get("newPassword").asText()).isEqualTo("***");
+        assertThat(resetSanitized).doesNotContain("ResetPass!890");
+    }
+
+    @Test
+    void masksSensitiveSubstringsExactMatchesAndNestedStructuresWhileKeepingNormalKeys() throws IOException {
+        String body = """
+                {
+                  "old_password": "p1",
+                  "confirm-password": "p2",
+                  "userPasswd": "p3",
+                  "pwd": "p4",
+                  "jwt_secret": "s1",
+                  "sessionToken": "t1",
+                  "api_key": "k1",
+                  "x-api-key": "k2",
+                  "sessionCookie": "c1",
+                  "clientCredential": "cr1",
+                  "private_key": "pk1",
+                  "rsaPrivateKey": "pk2",
+                  "authorization": "Bearer abc",
+                  "auth": "raw-auth",
+                  "nested": {
+                    "currentPassword": "np1",
+                    "items": [{"newPassword": "np2", "apiKey": "nk1", "orderNo": "SO-001"}]
+                  },
+                  "loginName": "alice",
+                  "userName": "Alice",
+                  "authType": "WEB",
+                  "author": "bob",
+                  "keyword": "rebar",
+                  "publicKey": "pub-123",
+                  "price": 3500
+                }
+                """;
+
+        String sanitized = sanitizer.sanitize(wrapper("POST", body, "application/json"));
+        assertThat(sanitized).isNotNull();
+        JsonNode node = objectMapper.readTree(sanitized);
+
+        assertThat(node.get("old_password").asText()).isEqualTo("***");
+        assertThat(node.get("confirm-password").asText()).isEqualTo("***");
+        assertThat(node.get("userPasswd").asText()).isEqualTo("***");
+        assertThat(node.get("pwd").asText()).isEqualTo("***");
+        assertThat(node.get("jwt_secret").asText()).isEqualTo("***");
+        assertThat(node.get("sessionToken").asText()).isEqualTo("***");
+        assertThat(node.get("api_key").asText()).isEqualTo("***");
+        assertThat(node.get("x-api-key").asText()).isEqualTo("***");
+        assertThat(node.get("sessionCookie").asText()).isEqualTo("***");
+        assertThat(node.get("clientCredential").asText()).isEqualTo("***");
+        assertThat(node.get("private_key").asText()).isEqualTo("***");
+        assertThat(node.get("rsaPrivateKey").asText()).isEqualTo("***");
+        assertThat(node.get("authorization").asText()).isEqualTo("***");
+        assertThat(node.get("auth").asText()).isEqualTo("***");
+        assertThat(node.at("/nested/currentPassword").asText()).isEqualTo("***");
+        assertThat(node.at("/nested/items/0/newPassword").asText()).isEqualTo("***");
+        assertThat(node.at("/nested/items/0/apiKey").asText()).isEqualTo("***");
+        assertThat(node.at("/nested/items/0/orderNo").asText()).isEqualTo("SO-001");
+
+        // 非敏感业务键保持明文
+        assertThat(node.get("loginName").asText()).isEqualTo("alice");
+        assertThat(node.get("userName").asText()).isEqualTo("Alice");
+        assertThat(node.get("authType").asText()).isEqualTo("WEB");
+        assertThat(node.get("author").asText()).isEqualTo("bob");
+        assertThat(node.get("keyword").asText()).isEqualTo("rebar");
+        assertThat(node.get("publicKey").asText()).isEqualTo("pub-123");
+        assertThat(node.get("price").asInt()).isEqualTo(3500);
+
+        assertThat(sanitized)
+                .doesNotContain("p1", "p2", "p3", "p4", "s1", "t1", "k1", "k2",
+                        "c1", "cr1", "pk1", "pk2", "Bearer abc", "raw-auth", "np1", "np2", "nk1");
+    }
 }

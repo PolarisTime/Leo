@@ -1,5 +1,6 @@
 package com.leo.erp.common.persistence;
 
+import com.leo.erp.common.support.StatusConstants;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
@@ -13,7 +14,8 @@ import java.util.Locale;
 
 public final class Specs {
 
-    private static final String DELETED_DOCUMENT_STATUS = "已删除";
+    private static final String DELETED_DOCUMENT_STATUS_CODE = "DELETED";
+    private static final String LEGACY_DELETED_DOCUMENT_STATUS = "已删除";
 
     /**
      * 商品明细搜索字段：商品编码 + 品牌 + 材质 + 规格 + 长度。
@@ -147,21 +149,28 @@ public final class Specs {
     }
 
     /**
-     * 单据列表将“已删除”作为删除标记筛选值展示，业务状态字段仍保留删除前的真实状态。
+     * 单据列表将“DELETED / 已删除”作为删除标记筛选值展示，业务状态字段仍保留删除前的真实状态；
+     * 其余状态值经 {@link StatusConstants#toCode(String)} 归一化，同时兼容稳定 code 与旧中文 label。
      */
     public static <T> Specification<T> documentStatus(String selectedStatus) {
         return (root, q, cb) -> {
-            String normalizedStatus = selectedStatus == null ? "" : selectedStatus.trim();
-            if (DELETED_DOCUMENT_STATUS.equals(normalizedStatus)) {
+            String trimmed = selectedStatus == null ? "" : selectedStatus.trim();
+            if (isDeletedDocumentStatus(trimmed)) {
                 return cb.isTrue(root.get("deletedFlag"));
             }
 
             Predicate activeOnly = cb.isFalse(root.get("deletedFlag"));
-            if (normalizedStatus.isEmpty()) {
+            String normalizedStatus = StatusConstants.toCode(trimmed);
+            if (normalizedStatus == null) {
                 return activeOnly;
             }
             return cb.and(activeOnly, cb.equal(root.get("status"), normalizedStatus));
         };
+    }
+
+    private static boolean isDeletedDocumentStatus(String status) {
+        return DELETED_DOCUMENT_STATUS_CODE.equalsIgnoreCase(status)
+                || LEGACY_DELETED_DOCUMENT_STATUS.equals(status);
     }
 
     /**

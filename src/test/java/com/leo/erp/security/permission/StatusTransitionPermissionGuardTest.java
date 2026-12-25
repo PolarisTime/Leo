@@ -137,10 +137,67 @@ class StatusTransitionPermissionGuardTest {
         assertThat(StatusTransitionPermissionGuard.resolveRequiredPermission(
                 ModuleKeys.PAYMENT, DocumentStatus.DRAFT.code(), DocumentStatus.AUDITED.code()))
                 .isEqualTo(PermissionCodes.PAYMENTS_AUDIT);
-        // 物流单无独立反审核码: 反审核保持 update 口径(不额外要求)。
+        assertThat(StatusTransitionPermissionGuard.resolveRequiredPermission(
+                ModuleKeys.PURCHASE_INBOUND, DocumentStatus.INBOUND_COMPLETED.code(), DocumentStatus.DRAFT.code()))
+                .isEqualTo(PermissionCodes.PURCHASE_INBOUNDS_UNAUDIT);
+        assertThat(StatusTransitionPermissionGuard.resolveRequiredPermission(
+                ModuleKeys.PURCHASE_INBOUND, DocumentStatus.AUDITED.code(), DocumentStatus.DRAFT.code()))
+                .isEqualTo(PermissionCodes.PURCHASE_INBOUNDS_UNAUDIT);
         assertThat(StatusTransitionPermissionGuard.resolveRequiredPermission(
                 ModuleKeys.FREIGHT_BILL, DocumentStatus.AUDITED.code(), DocumentStatus.DRAFT.code()))
-                .isNull();
+                .isEqualTo(PermissionCodes.FREIGHT_BILLS_AUDIT);
+        assertThat(StatusTransitionPermissionGuard.resolveRequiredPermission(
+                ModuleKeys.FREIGHT_STATEMENT, DocumentStatus.AUDITED.code(), DocumentStatus.DRAFT.code()))
+                .isEqualTo(PermissionCodes.FREIGHT_STATEMENTS_AUDIT);
+    }
+
+    @Test
+    void purchaseInbound_completedToDraft_requiresUnauditPermission() {
+        authenticate(PermissionCodes.PURCHASE_INBOUNDS_UPDATE);
+
+        assertThatThrownBy(() -> StatusTransitionPermissionGuard.requireForTransition(
+                ModuleKeys.PURCHASE_INBOUND,
+                DocumentStatus.INBOUND_COMPLETED.code(),
+                DocumentStatus.DRAFT.code()))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining(PermissionCodes.PURCHASE_INBOUNDS_UNAUDIT);
+
+        authenticate(PermissionCodes.PURCHASE_INBOUNDS_UNAUDIT);
+        assertThatCode(() -> StatusTransitionPermissionGuard.requireForTransition(
+                ModuleKeys.PURCHASE_INBOUND,
+                DocumentStatus.INBOUND_COMPLETED.code(),
+                DocumentStatus.DRAFT.code()))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void freightBill_unauditWithoutAuditPermission_shouldBeRejected() {
+        authenticate(PermissionCodes.FREIGHT_BILLS_UPDATE);
+
+        assertThatThrownBy(() -> StatusTransitionPermissionGuard.requireForTransition(
+                ModuleKeys.FREIGHT_BILL, DocumentStatus.AUDITED.code(), DocumentStatus.DRAFT.code()))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining(PermissionCodes.FREIGHT_BILLS_AUDIT);
+
+        authenticate(PermissionCodes.FREIGHT_BILLS_AUDIT);
+        assertThatCode(() -> StatusTransitionPermissionGuard.requireForTransition(
+                ModuleKeys.FREIGHT_BILL, DocumentStatus.AUDITED.code(), DocumentStatus.DRAFT.code()))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void freightStatement_unauditWithoutAuditPermission_shouldBeRejected() {
+        authenticate(PermissionCodes.FREIGHT_STATEMENTS_UPDATE);
+
+        assertThatThrownBy(() -> StatusTransitionPermissionGuard.requireForTransition(
+                ModuleKeys.FREIGHT_STATEMENT, DocumentStatus.AUDITED.code(), DocumentStatus.DRAFT.code()))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining(PermissionCodes.FREIGHT_STATEMENTS_AUDIT);
+
+        authenticate(PermissionCodes.FREIGHT_STATEMENTS_AUDIT);
+        assertThatCode(() -> StatusTransitionPermissionGuard.requireForTransition(
+                ModuleKeys.FREIGHT_STATEMENT, DocumentStatus.AUDITED.code(), DocumentStatus.DRAFT.code()))
+                .doesNotThrowAnyException();
     }
 
     /** 撤销确认（已确认 → 待确认）必须要求与正向确认相同的动作权限。 */
