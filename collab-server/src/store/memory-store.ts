@@ -61,12 +61,13 @@ export interface MemoryQuoteSheetRow {
   specQuantityLocked?: boolean
 }
 
-/** 报价单行（只含可协作的 ton/remark，与 `mk_quote_item` 对齐）。 */
+/** 报价单行（只含可协作的 ton/openedTon/remark，与 `mk_quote_item` 对齐）。 */
 export interface MemoryQuoteItemRow {
   itemId: string
   sheetId: string
   lineNo: number
   ton: number | null
+  openedTon?: number | null
   remark: string | null
   /** 行级编辑锁（与 `mk_quote_item.locked` 对齐）。 */
   locked?: boolean
@@ -345,6 +346,12 @@ export class MemoryStore
       items: items.map((row) => ({
         itemId: row.itemId,
         ton: row.ton,
+        openedTon:
+          row.openedTon !== undefined &&
+          row.openedTon !== null &&
+          row.openedTon > 0
+            ? row.openedTon
+            : null,
         remark: row.remark,
       })),
     }
@@ -357,7 +364,16 @@ export class MemoryStore
     const records = new Map<string, QuoteSheetItemRecord>()
     for (const row of this.quoteItems.values()) {
       if (row.sheetId !== sheetId) continue
-      records.set(row.itemId, { ton: row.ton, remark: row.remark })
+      records.set(row.itemId, {
+        ton: row.ton,
+        openedTon:
+          row.openedTon !== undefined &&
+          row.openedTon !== null &&
+          row.openedTon > 0
+            ? row.openedTon
+            : null,
+        remark: row.remark,
+      })
     }
     return records
   }
@@ -384,12 +400,25 @@ export class MemoryStore
       const row = this.quoteItems.get(change.itemId)
       // 只更新已存在的行：行结构归 REST 管，物化不插入、不删除。
       if (!row || row.sheetId !== request.sheetId) continue
+      const currentOpenedTon =
+        row.openedTon !== undefined &&
+        row.openedTon !== null &&
+        row.openedTon > 0
+          ? row.openedTon
+          : null
+      const normalizedOpenedTon =
+        change.openedTon !== null &&
+        Number.isFinite(change.openedTon) &&
+        change.openedTon > 0
+          ? change.openedTon
+          : null
       const normalizedRemark =
         change.remark === null || change.remark.length === 0
           ? null
           : change.remark
       const tonLocked = sheetLocked || Boolean(row.locked)
       const tonChanged = change.ton !== row.ton
+      const openedTonChanged = normalizedOpenedTon !== currentOpenedTon
       const remarkChanged = normalizedRemark !== row.remark
 
       if (tonLocked && tonChanged) {
@@ -397,11 +426,22 @@ export class MemoryStore
       }
 
       const writeTon = !tonLocked && tonChanged
+      const writeOpenedTon = openedTonChanged
       const writeRemark = remarkChanged
       if (writeTon) row.ton = change.ton
+      if (writeOpenedTon) row.openedTon = normalizedOpenedTon
       if (writeRemark) row.remark = normalizedRemark
-      appliedRecords.set(change.itemId, { ton: row.ton, remark: row.remark })
-      if (writeTon || writeRemark) {
+      appliedRecords.set(change.itemId, {
+        ton: row.ton,
+        openedTon:
+          row.openedTon !== undefined &&
+          row.openedTon !== null &&
+          row.openedTon > 0
+            ? row.openedTon
+            : null,
+        remark: row.remark,
+      })
+      if (writeTon || writeOpenedTon || writeRemark) {
         updated += 1
       }
     }

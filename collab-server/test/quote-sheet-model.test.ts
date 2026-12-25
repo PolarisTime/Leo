@@ -62,21 +62,48 @@ describe('报单比价文档模型（ton/remark）', () => {
     assert.equal(snapshot.items.size, 0)
   })
 
-  it('文档值 ↔ SQL 值互转：undefined 即 NULL，空字符串也当 NULL', () => {
-    assert.deepEqual(toQuoteItemRecord(undefined), { ton: null, remark: null })
-    assert.deepEqual(toQuoteItemRecord({ ton: 0 }), { ton: 0, remark: null })
-
-    assert.deepEqual(toQuoteItemValue({ ton: 1, remark: null }), { ton: 1 })
-    assert.deepEqual(toQuoteItemValue({ ton: null, remark: '' }), {})
-    assert.deepEqual(toQuoteItemValue({ ton: null, remark: 'x' }), {
-      remark: 'x',
+  it('文档值 ↔ SQL 值互转：undefined 即 NULL，空字符串与 <=0 已开吨位也当 NULL', () => {
+    assert.deepEqual(toQuoteItemRecord(undefined), {
+      ton: null,
+      openedTon: null,
+      remark: null,
     })
+    assert.deepEqual(toQuoteItemRecord({ ton: 0, openedTon: 0 }), {
+      ton: 0,
+      openedTon: null,
+      remark: null,
+    })
+    assert.deepEqual(toQuoteItemRecord({ ton: 20, openedTon: 12.5 }), {
+      ton: 20,
+      openedTon: 12.5,
+      remark: null,
+    })
+
+    assert.deepEqual(
+      toQuoteItemValue({ ton: 1, openedTon: null, remark: null }),
+      { ton: 1 },
+    )
+    assert.deepEqual(
+      toQuoteItemValue({ ton: null, openedTon: 0, remark: '' }),
+      {},
+    )
+    assert.deepEqual(
+      toQuoteItemValue({ ton: null, openedTon: 5, remark: 'x' }),
+      {
+        openedTon: 5,
+        remark: 'x',
+      },
+    )
   })
 
-  it('比较只看 ton/remark 两个字段', () => {
-    const base = { ton: 1, remark: null }
+  it('比较只看 ton/openedTon/remark 三个字段', () => {
+    const base = { ton: 1, openedTon: null, remark: null }
     assert.equal(quoteItemRecordsEqual(base, { ...base }), true)
     assert.equal(quoteItemRecordsEqual(base, { ...base, ton: 2 }), false)
+    assert.equal(
+      quoteItemRecordsEqual(base, { ...base, openedTon: 0.5 }),
+      false,
+    )
     assert.equal(quoteItemRecordsEqual(base, { ...base, remark: 'x' }), false)
   })
 

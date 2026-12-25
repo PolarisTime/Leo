@@ -103,6 +103,9 @@ export function buildInitialQuoteDocState(
         item.itemId,
         {
           ...(item.ton === null ? {} : { ton: item.ton }),
+          ...(item.openedTon === null || item.openedTon <= 0
+            ? {}
+            : { openedTon: item.openedTon }),
           ...(item.remark === null || item.remark === ''
             ? {}
             : { remark: item.remark }),

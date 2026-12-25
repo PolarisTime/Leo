@@ -115,10 +115,11 @@ export interface MaterializeStore {
  * 报单比价（quote-sheet）房间
  * ------------------------------------------------------------------ */
 
-/** 从 SQL 读出的报价单行（只含可协作的 ton/remark）。 */
+/** 从 SQL 读出的报价单行（只含可协作的 ton/openedTon/remark）。 */
 export interface QuoteSheetItemSeed {
   itemId: string
   ton: number | null
+  openedTon: number | null
   remark: string | null
 }
 
@@ -138,6 +139,8 @@ export interface QuoteSheetItemChange {
   itemId: string
   /** 目标吨位；null = 清空（写 SQL NULL）。 */
   ton: number | null
+  /** 目标已开货吨位；null = 未开（写 SQL NULL）。 */
+  openedTon: number | null
   /** 目标备注；null = 清空（写 SQL NULL）。 */
   remark: string | null
   /** 触发改动的用户（仅用于日志；报价单本期没有审计表）。 */

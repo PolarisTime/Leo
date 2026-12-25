@@ -57,6 +57,10 @@ public class QuoteSheetItem {
     @Column(name = "ton", precision = 18, scale = 8)
     private BigDecimal ton;
 
+    /** 已开货吨位(表内轻量进度标记, 不绑定采购订单; 隔断行与未开均为空)。 */
+    @Column(name = "opened_ton", precision = 18, scale = 8)
+    private BigDecimal openedTon;
+
     /** 商品行备注(隔断行为空)。 */
     @Column(name = "remark", length = 255)
     private String remark;

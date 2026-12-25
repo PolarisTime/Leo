@@ -455,4 +455,46 @@ describe('报单比价物化器：reloadBaseline 双向同步与锁校验', () =
     assert.equal(store.getQuoteItem(ITEM_B)?.ton, 15)
     materializer.dispose()
   })
+
+  it('已开吨位 openedTon 正常物化、清空归 NULL，且在规格数量锁与行锁下均放行', async () => {
+    const store = new MemoryStore({
+      quoteSheets: [
+        { sheetId: SHEET_ID, version: 1, specQuantityLocked: true },
+      ],
+      quoteItems: [
+        {
+          itemId: ITEM_A,
+          sheetId: SHEET_ID,
+          lineNo: 1,
+          ton: 50,
+          openedTon: null,
+          remark: null,
+          locked: true,
+        },
+      ],
+    })
+    const materializer = createMaterializer(store)
+    const doc = makeDoc()
+    doc.transact(() => {
+      itemMap(doc, ITEM_A).set('ton', 50)
+    })
+    await materializer.syncOnLoad(ROOM, doc)
+
+    doc.transact(() => {
+      itemMap(doc, ITEM_A).set('openedTon', 20.5)
+    })
+    await materializer.observe(ROOM, doc, '9001')
+    const setRes = await materializer.flushRoom(ROOM)
+    assert.equal(setRes?.updated, 1)
+    assert.equal(store.getQuoteItem(ITEM_A)?.openedTon, 20.5)
+
+    doc.transact(() => {
+      itemMap(doc, ITEM_A).delete('openedTon')
+    })
+    await materializer.observe(ROOM, doc, '9001')
+    const clearRes = await materializer.flushRoom(ROOM)
+    assert.equal(clearRes?.updated, 1)
+    assert.equal(store.getQuoteItem(ITEM_A)?.openedTon, null)
+    materializer.dispose()
+  })
 })

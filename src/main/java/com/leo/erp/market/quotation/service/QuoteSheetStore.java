@@ -425,16 +425,20 @@ public class QuoteSheetStore {
         if (isBlank(item.length())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "长度不能为空");
         }
+        if (item.openedTon() != null && item.openedTon().compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已开吨位不能为负");
+        }
         validateItemPrices(item, brandNames);
     }
 
-    /** 隔断行仅作视觉分组: 不得携带商品字段、吨位、备注或现货价。 */
+    /** 隔断行仅作视觉分组: 不得携带商品字段、吨位、已开吨位、备注或现货价。 */
     private void validateSeparatorRow(QuoteSheetRequest.ItemRequest item) {
         boolean carriesProduct = !isBlank(item.category())
                 || !isBlank(item.material())
                 || item.spec() != null
                 || !isBlank(item.length())
                 || item.ton() != null
+                || item.openedTon() != null
                 || !isBlank(item.remark());
         if (carriesProduct) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "隔断行不能携带商品信息");
@@ -750,7 +754,11 @@ public class QuoteSheetStore {
         }
     }
 
-    /** 规格判定口径: rowType/category/material/spec/length; 数量判定口径: ton(按数值比较, 忽略标度)。 */
+    /**
+     * 规格判定口径: rowType/category/material/spec/length; 数量判定口径: ton(按数值比较, 忽略标度)。
+     * <p>{@code openedTon}(已开货吨位)属于执行进度标记, 刻意不纳入规格数量锁范围:
+     * 锁定规格与数量定稿后仍允许持续标记与调整已开吨位。</p>
+     */
     private static boolean specOrQuantityChanged(QuoteSheetItem item, QuoteSheetRequest.ItemRequest request) {
         if (item.getRowType() != resolveRowType(request)) {
             return true;
@@ -945,6 +953,7 @@ public class QuoteSheetStore {
             item.setSpec(null);
             item.setLength(null);
             item.setTon(null);
+            item.setOpenedTon(null);
             item.setRemark(null);
             item.setLocked(false);
             item.getPrices().clear();
@@ -955,6 +964,7 @@ public class QuoteSheetStore {
         item.setSpec(request.spec());
         item.setLength(request.length());
         item.setTon(request.ton());
+        item.setOpenedTon(normalizeOpenedTon(request.openedTon()));
         item.setRemark(request.remark());
         // locked 未携带(null)时保留原值, 兼容仅改价的分片请求。
         if (request.locked() != null) {
@@ -996,6 +1006,14 @@ public class QuoteSheetStore {
         item.getPrices().addAll(reconciled);
     }
 
+    /** 已开吨位归一: 未填或 0 均落库为 null(未开), 保持「未开」单一口径。 */
+    private static BigDecimal normalizeOpenedTon(BigDecimal openedTon) {
+        if (openedTon == null || openedTon.compareTo(BigDecimal.ZERO) <= 0) {
+            return null;
+        }
+        return openedTon;
+    }
+
     private QuoteSheetResponse toResponse(QuoteSheet entity) {
         List<QuoteSheetResponse.BrandResponse> brands = entity.getBrands().stream()
                 .map(brand -> new QuoteSheetResponse.BrandResponse(
@@ -1014,7 +1032,8 @@ public class QuoteSheetStore {
     private QuoteSheetResponse.ItemResponse toItemResponse(QuoteSheetItem item) {
         return new QuoteSheetResponse.ItemResponse(
                 item.getId(), item.getLineNo(), item.getRowType(), item.getCategory(), item.getMaterial(),
-                item.getSpec(), item.getLength(), item.getRemark(), item.getTon(), item.isLocked(),
+                item.getSpec(), item.getLength(), item.getRemark(), item.getTon(), item.getOpenedTon(),
+                item.isLocked(),
                 item.getPrices().stream()
                         .map(price -> new QuoteSheetResponse.ItemPriceResponse(
                                 price.getId(), price.getBrandName(), price.getSpotPrice(),

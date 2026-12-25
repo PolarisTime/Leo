@@ -9,7 +9,8 @@ import java.util.List;
 
 /**
  * 报价单响应。
- * <p>报单比价模块与采购/销售单据完全解耦: 响应中不含任何采购订单号、明细行、已开吨位或已采购标记。</p>
+ * <p>报单比价模块与采购/销售单据完全解耦: 响应中不含任何采购订单号或明细引用；
+ * 商品行仅保留表内轻量手动记录的已开货吨位({@code openedTon})。</p>
  */
 public record QuoteSheetResponse(
         Long id,
@@ -60,30 +61,40 @@ public record QuoteSheetResponse(
     }
 
     /**
-     * 商品行/隔断行。{@code locked} 仅表示行级编辑保护标记, 不再表达任何采购订单关联状态。
+     * 商品行/隔断行。{@code openedTon} 为报单内轻量手动记录的已开货吨位（不绑定采购订单）；
+     * {@code locked} 仅表示行级编辑保护标记, 不表达任何采购订单关联状态。
      */
     public record ItemResponse(Long id, Integer lineNo, QuoteRowType rowType, String category, String material,
                                Integer spec, String length, String remark, BigDecimal ton,
+                               BigDecimal openedTon,
                                boolean locked,
                                List<ItemPriceResponse> prices) {
+
+        /** 兼容既有调用方: 未显式携带已开吨位。 */
+        public ItemResponse(Long id, Integer lineNo, QuoteRowType rowType, String category, String material,
+                            Integer spec, String length, String remark, BigDecimal ton,
+                            boolean locked,
+                            List<ItemPriceResponse> prices) {
+            this(id, lineNo, rowType, category, material, spec, length, remark, ton, null, locked, prices);
+        }
 
         /** 兼容旧调用方: 未显式传行类型与行备注。 */
         public ItemResponse(Long id, Integer lineNo, String category, String material, Integer spec,
                             String length, BigDecimal ton, List<ItemPriceResponse> prices) {
-            this(id, lineNo, QuoteRowType.PRODUCT, category, material, spec, length, null, ton, false, prices);
+            this(id, lineNo, QuoteRowType.PRODUCT, category, material, spec, length, null, ton, null, false, prices);
         }
 
         /** 兼容旧调用方: 未携带行备注。 */
         public ItemResponse(Long id, Integer lineNo, QuoteRowType rowType, String category, String material,
                             Integer spec, String length, BigDecimal ton, List<ItemPriceResponse> prices) {
-            this(id, lineNo, rowType, category, material, spec, length, null, ton, false, prices);
+            this(id, lineNo, rowType, category, material, spec, length, null, ton, null, false, prices);
         }
 
         /** 兼容旧调用方: 未携带锁定标记。 */
         public ItemResponse(Long id, Integer lineNo, QuoteRowType rowType, String category, String material,
                             Integer spec, String length, String remark, BigDecimal ton,
                             List<ItemPriceResponse> prices) {
-            this(id, lineNo, rowType, category, material, spec, length, remark, ton, false, prices);
+            this(id, lineNo, rowType, category, material, spec, length, remark, ton, null, false, prices);
         }
     }
 }

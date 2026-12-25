@@ -467,9 +467,10 @@ export class PostgresStore
     const itemsResult = await this.pool.query<{
       id: string
       ton: string | null
+      opened_ton: string | null
       remark: string | null
     }>(
-      `SELECT id, ton, remark
+      `SELECT id, ton, opened_ton, remark
          FROM mk_quote_item
         WHERE sheet_id = $1
           AND row_type = 'PRODUCT'
@@ -483,6 +484,10 @@ export class PostgresStore
         itemId: String(row.id),
         // numeric 由 pg 驱动返回字符串：必须转 number，否则文档里会变成字符串吨位。
         ton: row.ton === null ? null : Number(row.ton),
+        openedTon:
+          row.opened_ton === null || Number(row.opened_ton) <= 0
+            ? null
+            : Number(row.opened_ton),
         remark: row.remark,
       })),
     }
@@ -495,9 +500,10 @@ export class PostgresStore
     const result = await this.pool.query<{
       id: string
       ton: string | null
+      opened_ton: string | null
       remark: string | null
     }>(
-      `SELECT id, ton, remark
+      `SELECT id, ton, opened_ton, remark
          FROM mk_quote_item
         WHERE sheet_id = $1
           AND row_type = 'PRODUCT'`,
@@ -507,6 +513,10 @@ export class PostgresStore
     for (const row of result.rows) {
       records.set(String(row.id), {
         ton: row.ton === null ? null : Number(row.ton),
+        openedTon:
+          row.opened_ton === null || Number(row.opened_ton) <= 0
+            ? null
+            : Number(row.opened_ton),
         remark: row.remark,
       })
     }
@@ -514,14 +524,14 @@ export class PostgresStore
   }
 
   /**
-   * 报价单物化：**只更新**已存在的明细行（ton/remark），不插入、不删除。
+   * 报价单物化：**只更新**已存在的明细行（ton/opened_ton/remark），不插入、不删除。
    *
    * <p>删除语义：Y.Doc 里删掉整个 `itemId` 不会到达这里（物化器已忽略）；格内删掉字段
-   * （ton/remark）到这里就是 `null` → 写 SQL NULL。行本身的增删仍走 Java REST。</p>
+   * （ton/openedTon/remark）到这里就是 `null` → 写 SQL NULL。行本身的增删仍走 Java REST。</p>
    *
    * <p>锁语义（与 `QuoteSheetStore` / `SheetPanel` 单一口径对齐）：同事务先锁单据头与目标行，
    * 当 `mk_quote_sheet.spec_quantity_locked` 或 `mk_quote_item.locked` 为 true 时跳过 `ton` 更新，
-   * 仍放行 `remark` 更新；全部变更均被锁跳过时不白顶 `mk_quote_sheet.version`。</p>
+   * 仍放行 `opened_ton` 与 `remark` 更新；全部变更均被锁跳过时不白顶 `mk_quote_sheet.version`。</p>
    */
   async applyQuoteChanges(
     request: QuoteMaterializeRequest,
@@ -552,10 +562,11 @@ export class PostgresStore
       const existingResult = await client.query<{
         id: string
         ton: string | null
+        opened_ton: string | null
         remark: string | null
         locked: boolean
       }>(
-        `SELECT id, ton, remark, locked
+        `SELECT id, ton, opened_ton, remark, locked
            FROM mk_quote_item
           WHERE sheet_id = $1
             AND row_type = 'PRODUCT'
@@ -566,11 +577,20 @@ export class PostgresStore
       )
       const existingById = new Map<
         string,
-        { ton: number | null; remark: string | null; locked: boolean }
+        {
+          ton: number | null
+          openedTon: number | null
+          remark: string | null
+          locked: boolean
+        }
       >()
       for (const row of existingResult.rows) {
         existingById.set(String(row.id), {
           ton: row.ton === null ? null : Number(row.ton),
+          openedTon:
+            row.opened_ton === null || Number(row.opened_ton) <= 0
+              ? null
+              : Number(row.opened_ton),
           remark: row.remark,
           locked: Boolean(row.locked),
         })
@@ -585,12 +605,19 @@ export class PostgresStore
         const existing = existingById.get(change.itemId)
         if (!existing) continue
 
+        const normalizedOpenedTon =
+          change.openedTon !== null &&
+          Number.isFinite(change.openedTon) &&
+          change.openedTon > 0
+            ? change.openedTon
+            : null
         const normalizedRemark =
           change.remark === null || change.remark.length === 0
             ? null
             : sanitizeDbText(change.remark, 255)
         const tonLocked = sheetLocked || existing.locked
         const tonChanged = change.ton !== existing.ton
+        const openedTonChanged = normalizedOpenedTon !== existing.openedTon
         const remarkChanged = normalizedRemark !== existing.remark
 
         if (tonLocked && tonChanged) {
@@ -607,38 +634,53 @@ export class PostgresStore
         const effectiveTon = tonLocked ? existing.ton : change.ton
         appliedRecords.set(change.itemId, {
           ton: effectiveTon,
+          openedTon: normalizedOpenedTon,
           remark: normalizedRemark,
         })
 
         const writeTon = !tonLocked && tonChanged
+        const writeOpenedTon = openedTonChanged
         const writeRemark = remarkChanged
-        if (!writeTon && !writeRemark) {
+        if (!writeTon && !writeOpenedTon && !writeRemark) {
           continue
         }
 
         if (tonLocked) {
-          // 锁定时绝不触碰 ton 列，仅放行 remark 更新。
+          // 锁定时绝不触碰 ton 列，仍放行 opened_ton 与 remark 更新。
           const result = await client.query(
             `UPDATE mk_quote_item
-                SET remark = $2
+                SET opened_ton = $2,
+                    remark = $3
               WHERE id = $1
-                AND sheet_id = $3
+                AND sheet_id = $4
                 AND row_type = 'PRODUCT'
               RETURNING id`,
-            [change.itemId, normalizedRemark, request.sheetId],
+            [
+              change.itemId,
+              normalizedOpenedTon,
+              normalizedRemark,
+              request.sheetId,
+            ],
           )
           updated += result.rowCount ?? 0
         } else {
           const result = await client.query(
             `UPDATE mk_quote_item
                 SET ton = $2,
-                    remark = $3
+                    opened_ton = $3,
+                    remark = $4
               WHERE id = $1
-                AND sheet_id = $4
+                AND sheet_id = $5
                 AND row_type = 'PRODUCT'
                 AND locked = false
               RETURNING id`,
-            [change.itemId, change.ton, normalizedRemark, request.sheetId],
+            [
+              change.itemId,
+              change.ton,
+              normalizedOpenedTon,
+              normalizedRemark,
+              request.sheetId,
+            ],
           )
           updated += result.rowCount ?? 0
         }

@@ -682,8 +682,16 @@ describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / loc
         if (text.includes('SELECT version, spec_quantity_locked')) {
           return [{ version: '2', spec_quantity_locked: false }]
         }
-        if (text.includes('SELECT id, ton, remark, locked')) {
-          return [{ id: '1001', ton: '10', remark: '旧备注', locked: false }]
+        if (text.includes('SELECT id, ton, opened_ton, remark, locked')) {
+          return [
+            {
+              id: '1001',
+              ton: '10',
+              opened_ton: null,
+              remark: '旧备注',
+              locked: false,
+            },
+          ]
         }
         if (text.includes('UPDATE mk_quote_item')) return [{ id: '1001' }]
         if (text.includes('UPDATE mk_quote_sheet')) return [{ version: '3' }]
@@ -698,7 +706,15 @@ describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / loc
       room: 'quote-sheet:900',
       sheetId: '900',
       actorId: '7001',
-      changes: [{ itemId: '1001', ton: 15, remark: '新备注', actorId: '7001' }],
+      changes: [
+        {
+          itemId: '1001',
+          ton: 15,
+          openedTon: 8,
+          remark: '新备注',
+          actorId: '7001',
+        },
+      ],
     })
 
     assert.deepEqual(result, { version: '3', updated: 1 })
@@ -706,19 +722,29 @@ describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / loc
       q.text.includes('UPDATE mk_quote_item'),
     )
     assert.ok(itemUpdate?.text.includes('SET ton = $2'))
+    assert.ok(itemUpdate?.text.includes('opened_ton = $3'))
     assert.ok(itemUpdate?.text.includes('AND locked = false'))
     assert.equal(itemUpdate?.values?.[1], 15)
-    assert.equal(itemUpdate?.values?.[2], '新备注')
+    assert.equal(itemUpdate?.values?.[2], 8)
+    assert.equal(itemUpdate?.values?.[3], '新备注')
   })
 
-  it('单据 spec_quantity_locked=true：跳过 ton 更新，仍放行 remark 更新', async () => {
+  it('单据 spec_quantity_locked=true：跳过 ton 更新，仍放行 opened_ton 与 remark 更新', async () => {
     const pool = new FakePool(
       withSchema((text) => {
         if (text.includes('SELECT version, spec_quantity_locked')) {
           return [{ version: '4', spec_quantity_locked: true }]
         }
-        if (text.includes('SELECT id, ton, remark, locked')) {
-          return [{ id: '1001', ton: '10', remark: '旧备注', locked: false }]
+        if (text.includes('SELECT id, ton, opened_ton, remark, locked')) {
+          return [
+            {
+              id: '1001',
+              ton: '10',
+              opened_ton: null,
+              remark: '旧备注',
+              locked: false,
+            },
+          ]
         }
         if (text.includes('UPDATE mk_quote_item')) return [{ id: '1001' }]
         if (text.includes('UPDATE mk_quote_sheet')) return [{ version: '5' }]
@@ -734,7 +760,13 @@ describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / loc
       sheetId: '900',
       actorId: '7001',
       changes: [
-        { itemId: '1001', ton: 99, remark: '锁定下改备注', actorId: '7001' },
+        {
+          itemId: '1001',
+          ton: 99,
+          openedTon: 6,
+          remark: '锁定下改备注',
+          actorId: '7001',
+        },
       ],
     })
 
@@ -743,15 +775,17 @@ describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / loc
     assert.deepEqual(result.skippedLockedTonItemIds, ['1001'])
     assert.deepEqual(result.appliedRecords?.get('1001'), {
       ton: 10,
+      openedTon: 6,
       remark: '锁定下改备注',
     })
     const itemUpdate = pool.queries.find((q) =>
       q.text.includes('UPDATE mk_quote_item'),
     )
     assert.ok(itemUpdate)
-    assert.ok(!itemUpdate.text.includes('ton ='))
-    assert.ok(itemUpdate.text.includes('SET remark = $2'))
-    assert.equal(itemUpdate.values?.[1], '锁定下改备注')
+    assert.ok(!/\bton =/.test(itemUpdate.text))
+    assert.ok(itemUpdate.text.includes('SET opened_ton = $2'))
+    assert.equal(itemUpdate.values?.[1], 6)
+    assert.equal(itemUpdate.values?.[2], '锁定下改备注')
   })
 
   it('单据 spec_quantity_locked=true 且仅改 ton：不发 UPDATE、不自增版本号', async () => {
@@ -760,8 +794,16 @@ describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / loc
         if (text.includes('SELECT version, spec_quantity_locked')) {
           return [{ version: '4', spec_quantity_locked: true }]
         }
-        if (text.includes('SELECT id, ton, remark, locked')) {
-          return [{ id: '1001', ton: '10', remark: '旧备注', locked: false }]
+        if (text.includes('SELECT id, ton, opened_ton, remark, locked')) {
+          return [
+            {
+              id: '1001',
+              ton: '10',
+              opened_ton: null,
+              remark: '旧备注',
+              locked: false,
+            },
+          ]
         }
         return []
       }),
@@ -774,7 +816,15 @@ describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / loc
       room: 'quote-sheet:900',
       sheetId: '900',
       actorId: '7001',
-      changes: [{ itemId: '1001', ton: 99, remark: '旧备注', actorId: '7001' }],
+      changes: [
+        {
+          itemId: '1001',
+          ton: 99,
+          openedTon: null,
+          remark: '旧备注',
+          actorId: '7001',
+        },
+      ],
     })
 
     assert.equal(result.version, '4')
@@ -788,16 +838,28 @@ describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / loc
     )
   })
 
-  it('行级 mk_quote_item.locked=true：跳过锁定行 ton、放行其 remark，并正常更新未锁行 ton', async () => {
+  it('行级 mk_quote_item.locked=true：跳过锁定行 ton、放行其 opened_ton/remark，并正常更新未锁行 ton', async () => {
     const pool = new FakePool(
       withSchema((text) => {
         if (text.includes('SELECT version, spec_quantity_locked')) {
           return [{ version: '1', spec_quantity_locked: false }]
         }
-        if (text.includes('SELECT id, ton, remark, locked')) {
+        if (text.includes('SELECT id, ton, opened_ton, remark, locked')) {
           return [
-            { id: '1001', ton: '10', remark: '原A', locked: true },
-            { id: '1002', ton: '5', remark: null, locked: false },
+            {
+              id: '1001',
+              ton: '10',
+              opened_ton: null,
+              remark: '原A',
+              locked: true,
+            },
+            {
+              id: '1002',
+              ton: '5',
+              opened_ton: null,
+              remark: null,
+              locked: false,
+            },
           ]
         }
         if (text.includes('UPDATE mk_quote_item')) return [{ id: 'ok' }]
@@ -814,8 +876,20 @@ describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / loc
       sheetId: '900',
       actorId: '7001',
       changes: [
-        { itemId: '1001', ton: 88, remark: '新A', actorId: '7001' },
-        { itemId: '1002', ton: 12, remark: null, actorId: '7001' },
+        {
+          itemId: '1001',
+          ton: 88,
+          openedTon: 10,
+          remark: '新A',
+          actorId: '7001',
+        },
+        {
+          itemId: '1002',
+          ton: 12,
+          openedTon: null,
+          remark: null,
+          actorId: '7001',
+        },
       ],
     })
 
@@ -824,10 +898,12 @@ describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / loc
     assert.deepEqual(result.skippedLockedTonItemIds, ['1001'])
     assert.deepEqual(result.appliedRecords?.get('1001'), {
       ton: 10,
+      openedTon: 10,
       remark: '新A',
     })
     assert.deepEqual(result.appliedRecords?.get('1002'), {
       ton: 12,
+      openedTon: null,
       remark: null,
     })
 
@@ -835,9 +911,9 @@ describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / loc
       q.text.includes('UPDATE mk_quote_item'),
     )
     assert.equal(itemUpdates.length, 2)
-    // 1001 只改 remark，不碰 ton
+    // 1001 只改 opened_ton/remark，不碰 ton
     assert.equal(itemUpdates[0]?.values?.[0], '1001')
-    assert.ok(!itemUpdates[0]?.text.includes('ton ='))
+    assert.ok(!/\bton =/.test(itemUpdates[0]?.text ?? ''))
     // 1002 正常改 ton
     assert.equal(itemUpdates[1]?.values?.[0], '1002')
     assert.ok(itemUpdates[1]?.text.includes('SET ton = $2'))

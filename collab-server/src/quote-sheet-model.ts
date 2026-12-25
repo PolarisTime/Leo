@@ -27,10 +27,12 @@ import { SERVER_SYNC_ORIGIN } from './materializer-support.js'
 export const QUOTE_SHEET_META_FIELD = 'meta'
 export const QUOTE_SHEET_ITEMS_FIELD = 'items'
 
-/** `mk_quote_item.ton` 是 numeric(18,8)，这里只做「是否为有限数字」的判断。 */
+/** `mk_quote_item.ton` / `opened_ton` 是 numeric(18,8)，这里只做「是否为有限数字」的判断。 */
 export interface QuoteSheetItemValue {
   /** 报单吨位；`undefined` = 未填（SQL 里应写 NULL）。 */
   ton?: number
+  /** 已开货吨位；`undefined` = 未开（SQL 里应写 NULL，<=0 归一为缺省）。 */
+  openedTon?: number
   /** 行备注；`undefined` = 空（SQL 里应写 NULL）。 */
   remark?: string
 }
@@ -49,13 +51,17 @@ export interface QuoteSheetSnapshot {
 /** SQL 侧的当前值（物化基线）。 */
 export interface QuoteSheetItemRecord {
   ton: number | null
+  openedTon: number | null
   remark: string | null
 }
 
 /** 增量同步 SQL 权威值到 Y.Doc 的补丁。 */
 export interface QuoteSheetDocPatch {
   /** 按字段更新：`null` 表示删键（清空），`undefined` 表示保持该字段不动。 */
-  upsert?: ReadonlyMap<string, { ton?: number | null; remark?: string | null }>
+  upsert?: ReadonlyMap<
+    string,
+    { ton?: number | null; openedTon?: number | null; remark?: string | null }
+  >
   /** 从文档移除已被 REST 删除的行。 */
   remove?: readonly string[]
 }
@@ -66,16 +72,23 @@ function toFiniteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
+function toPositiveNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : undefined
+}
+
 function toNonEmptyText(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
-/** 文档值 → SQL 值：缺字段即 NULL。 */
+/** 文档值 → SQL 值：缺字段即 NULL（已开吨位 <=0 同样归一为 NULL）。 */
 export function toQuoteItemRecord(
   value: QuoteSheetItemValue | undefined,
 ): QuoteSheetItemRecord {
   return {
     ton: value?.ton ?? null,
+    openedTon: toPositiveNumber(value?.openedTon) ?? null,
     remark: value?.remark ?? null,
   }
 }
@@ -87,6 +100,10 @@ export function toQuoteItemValue(
   const value: QuoteSheetItemValue = {}
   if (record.ton !== null && Number.isFinite(record.ton)) {
     value.ton = record.ton
+  }
+  const openedTon = toPositiveNumber(record.openedTon)
+  if (openedTon !== undefined) {
+    value.openedTon = openedTon
   }
   if (record.remark !== null && record.remark !== '') {
     value.remark =
@@ -101,7 +118,11 @@ export function quoteItemRecordsEqual(
   left: QuoteSheetItemRecord,
   right: QuoteSheetItemRecord,
 ): boolean {
-  return left.ton === right.ton && left.remark === right.remark
+  return (
+    left.ton === right.ton &&
+    left.openedTon === right.openedTon &&
+    left.remark === right.remark
+  )
 }
 
 /** 从 Y.Doc 读出纯数据快照（只读、无副作用）。 */
@@ -119,6 +140,8 @@ export function readQuoteSheetSnapshot(doc: Y.Doc): QuoteSheetSnapshot {
     const value: QuoteSheetItemValue = {}
     const ton = toFiniteNumber(item.get('ton'))
     if (ton !== undefined) value.ton = ton
+    const openedTon = toPositiveNumber(item.get('openedTon'))
+    if (openedTon !== undefined) value.openedTon = openedTon
     const remark = toNonEmptyText(item.get('remark'))
     if (remark !== undefined) value.remark = remark
     items.set(itemId, value)
@@ -143,7 +166,7 @@ export function readQuoteSheetSnapshot(doc: Y.Doc): QuoteSheetSnapshot {
 /**
  * 用快照整体替换文档内容（仅用于「从 SQL 播种」与结构重建）。
  *
- * <p>播种**只写 ton/remark**：价格列不进文档。</p>
+ * <p>播种**只写 ton/openedTon/remark**：价格列不进文档。</p>
  */
 export function writeQuoteSheetSnapshot(
   doc: Y.Doc,
@@ -164,6 +187,8 @@ export function writeQuoteSheetSnapshot(
       if (!/^\d+$/.test(itemId)) continue
       const item = new Y.Map<unknown>()
       if (value.ton !== undefined) item.set('ton', value.ton)
+      const openedTon = toPositiveNumber(value.openedTon)
+      if (openedTon !== undefined) item.set('openedTon', openedTon)
       if (value.remark !== undefined) item.set('remark', value.remark)
       itemsMap.set(itemId, item)
     }
@@ -208,7 +233,10 @@ export function applyQuoteSheetDocPatch(
   const itemsMap = doc.getMap<Y.Map<unknown>>(QUOTE_SHEET_ITEMS_FIELD)
   const removeIds = (patch.remove ?? []).filter((id) => itemsMap.has(id))
   const upsertEntries: Array<
-    [string, { ton?: number | null; remark?: string | null }]
+    [
+      string,
+      { ton?: number | null; openedTon?: number | null; remark?: string | null },
+    ]
   > = []
 
   if (patch.upsert) {
@@ -218,6 +246,10 @@ export function applyQuoteSheetDocPatch(
       const currentTon =
         existing instanceof Y.Map
           ? (toFiniteNumber(existing.get('ton')) ?? null)
+          : null
+      const currentOpenedTon =
+        existing instanceof Y.Map
+          ? (toPositiveNumber(existing.get('openedTon')) ?? null)
           : null
       const currentRemark =
         existing instanceof Y.Map
@@ -229,6 +261,10 @@ export function applyQuoteSheetDocPatch(
           : fields.ton !== null && Number.isFinite(fields.ton)
             ? fields.ton
             : null
+      const normalizedOpenedTon =
+        fields.openedTon === undefined
+          ? undefined
+          : (toPositiveNumber(fields.openedTon) ?? null)
       const normalizedRemark =
         fields.remark === undefined
           ? undefined
@@ -241,14 +277,21 @@ export function applyQuoteSheetDocPatch(
       const needsCreate = !(existing instanceof Y.Map)
       const tonDiffers =
         normalizedTon !== undefined && currentTon !== normalizedTon
+      const openedTonDiffers =
+        normalizedOpenedTon !== undefined &&
+        currentOpenedTon !== normalizedOpenedTon
       const remarkDiffers =
         normalizedRemark !== undefined && currentRemark !== normalizedRemark
-      if (needsCreate || tonDiffers || remarkDiffers) {
+      if (needsCreate || tonDiffers || openedTonDiffers || remarkDiffers) {
         upsertEntries.push([
           itemId,
           {
             ...(tonDiffers || (needsCreate && normalizedTon !== undefined)
               ? { ton: normalizedTon }
+              : {}),
+            ...(openedTonDiffers ||
+            (needsCreate && normalizedOpenedTon !== undefined)
+              ? { openedTon: normalizedOpenedTon }
               : {}),
             ...(remarkDiffers || (needsCreate && normalizedRemark !== undefined)
               ? { remark: normalizedRemark }
@@ -276,6 +319,13 @@ export function applyQuoteSheetDocPatch(
           item.delete('ton')
         } else {
           item.set('ton', fields.ton)
+        }
+      }
+      if ('openedTon' in fields) {
+        if (fields.openedTon === null || fields.openedTon === undefined) {
+          item.delete('openedTon')
+        } else {
+          item.set('openedTon', fields.openedTon)
         }
       }
       if ('remark' in fields) {

@@ -2147,4 +2147,62 @@ class QuoteSheetStoreTest {
                 .hasMessageContaining("版本已变更");
         verify(repository, never()).saveAndFlush(any(QuoteSheet.class));
     }
+
+    /** 已开吨位可在规格/数量锁定与行锁状态下继续更新, 且 0 归一为 null(未开)。 */
+    @Test
+    void updateItem_openedTonAllowedUnderSpecQuantityLock_andZeroNormalizesToNull() {
+        QuoteSheet sheet = sheetWithSeparator(9L);
+        sheet.setVersion(2L);
+        sheet.setSpecQuantityLocked(true);
+        QuoteSheetItem first = sheet.getItems().get(0);
+        first.setTon(new BigDecimal("50"));
+        first.setLocked(true);
+        when(repository.findByIdAndDeletedFlagFalse(9L)).thenReturn(Optional.of(sheet));
+        when(repository.saveAndFlush(any(QuoteSheet.class))).thenAnswer((invocation) -> invocation.getArgument(0));
+
+        QuoteSheetItemWrite partialWrite = store().updateItem(9L, 301L, new QuoteSheetRequest.ItemRequest(
+                QuoteRowType.PRODUCT, first.getCategory(), first.getMaterial(), first.getSpec(),
+                first.getLength(), first.getRemark(), new BigDecimal("50"), new BigDecimal("20.5"),
+                true, null), 2L);
+        assertThat(partialWrite.item().openedTon()).isEqualByComparingTo("20.5");
+        assertThat(first.getOpenedTon()).isEqualByComparingTo("20.5");
+
+        QuoteSheetItemWrite clearedWrite = store().updateItem(9L, 301L, new QuoteSheetRequest.ItemRequest(
+                QuoteRowType.PRODUCT, first.getCategory(), first.getMaterial(), first.getSpec(),
+                first.getLength(), first.getRemark(), new BigDecimal("50"), BigDecimal.ZERO,
+                true, null), 2L);
+        assertThat(clearedWrite.item().openedTon()).isNull();
+        assertThat(first.getOpenedTon()).isNull();
+    }
+
+    /** 已开吨位为负数时抛出 422 校验错误, 不落库。 */
+    @Test
+    void updateItem_negativeOpenedTon_isRejected() {
+        QuoteSheet sheet = sheetWithSeparator(9L);
+        sheet.setVersion(1L);
+        QuoteSheetItem first = sheet.getItems().get(0);
+        when(repository.findByIdAndDeletedFlagFalse(9L)).thenReturn(Optional.of(sheet));
+
+        assertThatThrownBy(() -> store().updateItem(9L, 301L, new QuoteSheetRequest.ItemRequest(
+                QuoteRowType.PRODUCT, first.getCategory(), first.getMaterial(), first.getSpec(),
+                first.getLength(), null, new BigDecimal("30"), new BigDecimal("-1"), false, null), 1L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("已开吨位不能为负");
+        verify(repository, never()).saveAndFlush(any(QuoteSheet.class));
+    }
+
+    /** 隔断行不得携带已开吨位。 */
+    @Test
+    void addItem_separatorWithOpenedTon_isRejected() {
+        QuoteSheet sheet = sheetWithSeparator(9L);
+        sheet.setVersion(1L);
+        when(repository.findByIdAndDeletedFlagFalse(9L)).thenReturn(Optional.of(sheet));
+
+        assertThatThrownBy(() -> store().addItem(9L, new QuoteSheetRequest.ItemRequest(
+                QuoteRowType.SEPARATOR, null, null, null, null, null, null,
+                new BigDecimal("5"), false, null), 1L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("隔断行不能携带商品信息");
+        verify(repository, never()).saveAndFlush(any(QuoteSheet.class));
+    }
 }

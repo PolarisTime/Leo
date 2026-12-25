@@ -92,7 +92,7 @@ interface QuoteRoomState {
   /** 上一次观察到的文档值。 */
   lastSeen: Map<string, QuoteSheetItemRecord>
   /** 上一次观察时文档里**真实存在**的字段（区分「用户清空」与「文档从未写过」）。 */
-  seenFields: Map<string, { ton: boolean; remark: boolean }>
+  seenFields: Map<string, { ton: boolean; openedTon: boolean; remark: boolean }>
   pending: Map<string, PendingQuoteChange>
   timer: ReturnType<typeof setTimeout> | null
   retryDelayMs: number
@@ -123,6 +123,8 @@ function mergeWithBaseline(
   if (!baseline) return document
   return {
     ton: value?.ton === undefined ? baseline.ton : document.ton,
+    openedTon:
+      value?.openedTon === undefined ? baseline.openedTon : document.openedTon,
     remark: value?.remark === undefined ? baseline.remark : document.remark,
   }
 }
@@ -168,7 +170,7 @@ export class QuoteMaterializer {
   /**
    * 文档加载完成时调用：加载 SQL 基线，并做一次**加载期对账**。
    *
-   * <p>方向是 **SQL → 文档**（补齐文档缺的 ton/remark），不是"把文档差异写回 SQL"。
+   * <p>方向是 **SQL → 文档**（补齐文档缺的 ton/openedTon/remark），不是"把文档差异写回 SQL"。
    * 依据：打开单据/重连本身不该产生写库——否则每次进入协作房间都会白顶一次
    * `mk_quote_sheet.version`，而且断线期间的半截文档会被当成用户编辑写回。
    * 补齐后再把文档整体当作 `lastSeen`，之后的真实编辑才进入差异队列
@@ -216,7 +218,7 @@ export class QuoteMaterializer {
   /**
    * 刷新指定房间的 SQL 物化基线（供 `collab:structure` 通知与未知行自愈共用）。
    *
-   * <p>REST 新增的行会立刻进入基线，后续或已挂起的 ton/remark 改动即可正常落库；
+   * <p>REST 新增的行会立刻进入基线，后续或已挂起的 ton/openedTon/remark 改动即可正常落库；
    * REST 删除的行会从基线与 pending 移除，避免再对其发无效 UPDATE；
    * REST 修改过的行值会用服务端 origin（{@link SERVER_SYNC_ORIGIN}）同步回 Y.Doc，
    * 防止下一次编辑另一字段时用 Y.Doc 里的旧值把 REST 改动覆写回去。</p>
@@ -257,7 +259,11 @@ export class QuoteMaterializer {
       const beforeSnapshot = readQuoteSheetSnapshot(doc)
       const upsert = new Map<
         string,
-        { ton?: number | null; remark?: string | null }
+        {
+          ton?: number | null
+          openedTon?: number | null
+          remark?: string | null
+        }
       >()
 
       for (const [itemId, nextRecord] of nextBaseline) {
@@ -271,6 +277,7 @@ export class QuoteMaterializer {
             if (!beforeSnapshot.items.has(itemId)) {
               upsert.set(itemId, {
                 ton: nextRecord.ton,
+                openedTon: nextRecord.openedTon,
                 remark: nextRecord.remark,
               })
             }
@@ -278,6 +285,7 @@ export class QuoteMaterializer {
             // 已有行且无待刷盘编辑：以 SQL 权威值回同步到 Y.Doc，避免旧值覆写 REST 改动。
             upsert.set(itemId, {
               ton: nextRecord.ton,
+              openedTon: nextRecord.openedTon,
               remark: nextRecord.remark,
             })
           }
@@ -285,9 +293,16 @@ export class QuoteMaterializer {
         }
 
         // 有待刷盘协作编辑：按字段合并，不覆盖用户未落盘改动，同时吸收 REST 改动的另一字段。
-        const patch: { ton?: number | null; remark?: string | null } = {}
+        const patch: {
+          ton?: number | null
+          openedTon?: number | null
+          remark?: string | null
+        } = {}
         const tonModifiedByPending =
           prevRecord !== undefined && pending.value.ton !== prevRecord.ton
+        const openedTonModifiedByPending =
+          prevRecord !== undefined &&
+          pending.value.openedTon !== prevRecord.openedTon
         const remarkModifiedByPending =
           prevRecord !== undefined && pending.value.remark !== prevRecord.remark
 
@@ -296,13 +311,20 @@ export class QuoteMaterializer {
           pending.value = { ...pending.value, ton: nextRecord.ton }
         }
         if (
+          !openedTonModifiedByPending &&
+          nextRecord.openedTon !== pending.value.openedTon
+        ) {
+          patch.openedTon = nextRecord.openedTon
+          pending.value = { ...pending.value, openedTon: nextRecord.openedTon }
+        }
+        if (
           !remarkModifiedByPending &&
           nextRecord.remark !== pending.value.remark
         ) {
           patch.remark = nextRecord.remark
           pending.value = { ...pending.value, remark: nextRecord.remark }
         }
-        if ('ton' in patch || 'remark' in patch) {
+        if ('ton' in patch || 'openedTon' in patch || 'remark' in patch) {
           upsert.set(itemId, patch)
         }
         if (quoteItemRecordsEqual(pending.value, nextRecord)) {
@@ -327,6 +349,7 @@ export class QuoteMaterializer {
           state.lastSeen.set(itemId, mergeWithBaseline(nextRecord, docValue))
           state.seenFields.set(itemId, {
             ton: docValue?.ton !== undefined,
+            openedTon: docValue?.openedTon !== undefined,
             remark: docValue?.remark !== undefined,
           })
         }
@@ -480,20 +503,24 @@ export class QuoteMaterializer {
     mode: 'load' | 'change' = 'change',
   ): void {
     const nextSeen = new Map<string, QuoteSheetItemRecord>()
-    const nextFields = new Map<string, { ton: boolean; remark: boolean }>()
+    const nextFields = new Map<
+      string,
+      { ton: boolean; openedTon: boolean; remark: boolean }
+    >()
     for (const [itemId, value] of snapshot.items) {
       const baseline = state.baseline.get(itemId)
       const fields = {
         ton: value?.ton !== undefined,
+        openedTon: value?.openedTon !== undefined,
         remark: value?.remark !== undefined,
       }
       nextFields.set(itemId, fields)
       /*
        * 缺字段的语义按阶段/历史区分：
        * - `load`（打开单据/重连）：缺字段只表示"这条文档没写过该字段"（旧版本、断线半截），
-       *   取 SQL 基线值，否则每次进房间都会把备注/吨位写成 NULL；
+       *   取 SQL 基线值，否则每次进房间都会把备注/吨位/已开吨位写成 NULL；
        * - `change`（运行期）：**上一次真实存在过、这次没了** = 用户清空该字段 → NULL；
-       *   从未出现过的字段仍沿用基线（否则"只改吨位"会顺手把备注清空）。
+       *   从未出现过的字段仍沿用基线（否则"只改吨位"会顺手把备注或已开吨位清空）。
        */
       const previousFields = state.seenFields.get(itemId)
       const record =
@@ -505,6 +532,11 @@ export class QuoteMaterializer {
                 : previousFields?.ton
                   ? null
                   : (baseline?.ton ?? null),
+              openedTon: fields.openedTon
+                ? toQuoteItemRecord(value).openedTon
+                : previousFields?.openedTon
+                  ? null
+                  : (baseline?.openedTon ?? null),
               remark: fields.remark
                 ? toQuoteItemRecord(value).remark
                 : previousFields?.remark
@@ -599,6 +631,7 @@ export class QuoteMaterializer {
     const changes = [...batch.entries()].map(([itemId, change]) => ({
       itemId,
       ton: change.value.ton,
+      openedTon: change.value.openedTon,
       remark: change.value.remark,
       actorId: change.actorId,
     }))

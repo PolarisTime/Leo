@@ -74,9 +74,17 @@ public record QuoteSheetRequest(
                 @Size(max = 16, message = "长度过长") String length,
                 @Size(max = 255, message = "备注过长") String remark,
                 @DecimalMin(value = "0", message = "吨数不能为负") BigDecimal ton,
+                @DecimalMin(value = "0", message = "已开吨位不能为负") BigDecimal openedTon,
                 Boolean locked,
                 @Valid List<ItemPriceRequest> prices
         ) {
+
+            /** 兼容既有调用方: 未显式携带已开吨位。 */
+            public ItemRequest(QuoteRowType rowType, String category, String material, Integer spec,
+                               String length, String remark, BigDecimal ton, Boolean locked,
+                               List<ItemPriceRequest> prices) {
+                this(rowType, category, material, spec, length, remark, ton, null, locked, prices);
+            }
 
             /**
              * 兼容旧调用方: 未显式传行类型时按商品行处理。
@@ -87,7 +95,7 @@ public record QuoteSheetRequest(
             @Deprecated(forRemoval = true)
             public ItemRequest(String category, String material, Integer spec, String length,
                                BigDecimal ton, List<ItemPriceRequest> prices) {
-                this(null, category, material, spec, length, null, ton, null, prices);
+                this(null, category, material, spec, length, null, ton, null, null, prices);
             }
 
             /**
@@ -99,7 +107,7 @@ public record QuoteSheetRequest(
             @Deprecated(forRemoval = true)
             public ItemRequest(QuoteRowType rowType, String category, String material, Integer spec,
                                String length, BigDecimal ton, List<ItemPriceRequest> prices) {
-                this(rowType, category, material, spec, length, null, ton, null, prices);
+                this(rowType, category, material, spec, length, null, ton, null, null, prices);
             }
 
             /**
@@ -111,7 +119,7 @@ public record QuoteSheetRequest(
             @Deprecated(forRemoval = true)
             public ItemRequest(QuoteRowType rowType, String category, String material, Integer spec,
                                String length, String remark, BigDecimal ton, List<ItemPriceRequest> prices) {
-                this(rowType, category, material, spec, length, remark, ton, null, prices);
+                this(rowType, category, material, spec, length, remark, ton, null, null, prices);
             }
         }
 }
