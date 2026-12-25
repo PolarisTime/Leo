@@ -18,7 +18,6 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -56,13 +55,12 @@ public class SteelQuoteStore {
 
     /** 事务内完成文章与全部明细行入库, 返回文章实体。 */
     public SteelArticle persistArticle(String articleUrl, String articleHtml, String market) {
-        MysteelArticleParser.TitleInfo title = MysteelArticleParser.parseTitle(articleHtml);
+        MysteelArticleParser.TitleInfo title = MysteelArticleParser.parseTitle(articleHtml, articleUrl);
         List<SteelQuoteRow> rows = MysteelArticleParser.decryptRows(articleHtml);
         if (rows.isEmpty()) {
             throw new BusinessException(ErrorCode.BUSINESS_ERROR, "解密后未解析到任何价格行");
         }
-        TradingPeriod period = TradingPeriod.from(LocalTime.of(
-                Integer.parseInt(title.hhmm().substring(0, 2)), Integer.parseInt(title.hhmm().substring(2))));
+        TradingPeriod period = TradingPeriod.fromHhmm(title.hhmm());
 
         try {
             return executeWrite(() -> saveMysteelArticleAndQuotes(articleUrl, title, period, market, rows));

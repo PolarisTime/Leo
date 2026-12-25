@@ -316,6 +316,47 @@ class SteelQuoteSyncServiceTest {
     }
 
     @Test
+    void syncAll_dec18MorningArticleWithoutTimeInTitle_resolvesMorningPeriodAndImports() {
+        SteelQuoteSyncService service = service();
+        LocalDate dec18 = LocalDate.of(2026, 12, 18);
+        String morningUrl = "https://jiancai.mysteel.com/m/26121809/B0F16B99446FE5D5.html";
+        String noonUrl = "https://jiancai.mysteel.com/m/26121811/72B4E7DF9FBD1485.html";
+        String morningHtml = """
+                <html>
+                  <h1 class="content-title">2026年12月18日杭州市场建筑钢材价格行情</h1>
+                  <span class="content-info-text publish-time">2026-12-18 09:40</span>
+                </html>
+                """;
+        String noonHtml = """
+                <html>
+                  <h1 class="content-title">2026年12月18日(11:50)杭州市场建筑钢材价格行情</h1>
+                  <span class="content-info-text publish-time">2026-12-18 11:52</span>
+                </html>
+                """;
+        SteelArticle morningArticle = article();
+        morningArticle.setArticleUrl(morningUrl);
+        morningArticle.setArticleDate(dec18);
+        morningArticle.setArticleTime("0940");
+        morningArticle.setTitle("2026年12月18日杭州市场建筑钢材价格行情");
+        morningArticle.setPeriod("上午");
+
+        when(mysteelClient.findArticleUrls(dec18)).thenReturn(List.of(noonUrl, morningUrl));
+        when(articleRepository.findByArticleUrlAndDeletedFlagFalse(noonUrl)).thenReturn(Optional.empty());
+        when(articleRepository.findByArticleUrlAndDeletedFlagFalse(morningUrl)).thenReturn(Optional.empty());
+        when(mysteelClient.fetchArticle(noonUrl)).thenReturn(noonHtml);
+        when(mysteelClient.fetchArticle(morningUrl)).thenReturn(morningHtml);
+        when(steelQuoteStore.persistArticle(morningUrl, morningHtml, "杭州")).thenReturn(morningArticle);
+
+        List<SteelQuoteSyncService.SyncResult> results = service.syncAll(dec18, List.of("上午"));
+
+        assertThat(results).hasSize(1);
+        assertThat(results.get(0).articleUrl()).isEqualTo(morningUrl);
+        assertThat(results.get(0).articleTime()).isEqualTo("0940");
+        assertThat(results.get(0).period()).isEqualTo("上午");
+        verify(steelQuoteStore, never()).persistArticle(eq(noonUrl), anyString(), anyString());
+    }
+
+    @Test
     void syncAll_whenAllArticlesUnparseable_throwsBusinessExceptionWithRawTitle() {
         SteelQuoteSyncService service = service();
         String malformedUrl = "https://jiancai.mysteel.com/m/26090911/BAD.html";

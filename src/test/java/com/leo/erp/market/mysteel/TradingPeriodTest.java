@@ -41,6 +41,15 @@ class TradingPeriodTest {
     }
 
     @Test
+    void fromHhmm_parsesValidAndRejectsInvalid() {
+        assertThat(TradingPeriod.fromHhmm("0940")).isEqualTo(TradingPeriod.MORNING);
+        assertThat(TradingPeriod.fromHhmm("1150")).isEqualTo(TradingPeriod.NOON);
+        assertThat(TradingPeriod.fromHhmm("1540")).isEqualTo(TradingPeriod.AFTERNOON);
+        assertThatThrownBy(() -> TradingPeriod.fromHhmm(null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> TradingPeriod.fromHhmm("940")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void unknownLabelRejected() {
         assertThatThrownBy(() -> TradingPeriod.fromLabel("晚上")).isInstanceOf(IllegalArgumentException.class);
     }

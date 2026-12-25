@@ -128,6 +128,68 @@ class MysteelArticleParserTest {
     }
 
     @Test
+    void parseTitle_parsesRealDec18MorningArticleWithoutTimeInTitle() {
+        String html = """
+                <head>
+                  <meta name="publish" content="published at 2026-12-18 15:10:04 from unknown" />
+                  <title>杭州钢筋|螺纹钢|圆钢|盘螺|高线今日价格、价格行情、最新报价（2026年12月18日）-我的钢铁网</title>
+                  <meta name="detailTit" content="2026年12月18日杭州市场建筑钢材价格行情" />
+                  <script type="application/ld+json">
+                    {"headline": "2026年12月18日杭州市场建筑钢材价格行情", "datePublished": "2026-12-18T09:40:00+08:00"}
+                  </script>
+                </head>
+                <body>
+                  <h1 class="content-title">2026年12月18日杭州市场建筑钢材价格行情</h1>
+                  <span class="content-info-text publish-time">2026-12-18 09:40</span>
+                  <aside>
+                    <a href="https://jiancai.mysteel.com/m/26121715/X.html">2026年12月17日(15:35)杭州市场建筑钢材价格行情</a>
+                  </aside>
+                </body>
+                """;
+        MysteelArticleParser.TitleInfo title = MysteelArticleParser.parseTitle(
+                html, "https://jiancai.mysteel.com/m/26121809/B0F16B99446FE5D5.html");
+        assertThat(title.articleDate()).isEqualTo(LocalDate.of(2026, 12, 18));
+        assertThat(title.hhmm()).isEqualTo("0940");
+        assertThat(title.fullTitle()).isEqualTo("2026年12月18日杭州市场建筑钢材价格行情");
+    }
+
+    @Test
+    void parseTitle_supportsEditorialTitleVariantsAndUrlFallback() {
+        String omittedMarketAndYear = """
+                <h1 class="content-title">12月18日杭州建筑钢材价格行情（更新）</h1>
+                <span class="content-info-text publish-time">2026-12-18 09:40</span>
+                """;
+        MysteelArticleParser.TitleInfo variant = MysteelArticleParser.parseTitle(omittedMarketAndYear);
+        assertThat(variant.articleDate()).isEqualTo(LocalDate.of(2026, 12, 18));
+        assertThat(variant.hhmm()).isEqualTo("0940");
+        assertThat(variant.fullTitle()).isEqualTo("12月18日杭州建筑钢材价格行情（更新）");
+
+        assertThat(MysteelArticleParser.parseTitle("<h1>2026年12月18日（9点30分）杭州市场建筑钢材价格行情</h1>").hhmm())
+                .isEqualTo("0930");
+        assertThat(MysteelArticleParser.parseTitle("<h1>2026年12月18日(9点半)杭州市场建筑钢材价格行情</h1>").hhmm())
+                .isEqualTo("0930");
+
+        MysteelArticleParser.TitleInfo urlFallback = MysteelArticleParser.parseTitle(
+                "<h1>2026年12月18日杭州市场建筑钢材价格行情</h1>",
+                "https://jiancai.mysteel.com/m/26121809/B0F16B99446FE5D5.html");
+        assertThat(urlFallback.articleDate()).isEqualTo(LocalDate.of(2026, 12, 18));
+        assertThat(urlFallback.hhmm()).isEqualTo("0900");
+    }
+
+    @Test
+    void parseTitle_rejectsNonDailyQuoteTitle() {
+        String html = """
+                <h1 class="content-title">2026年12月18日杭州市场建筑钢材工程采购价格行情</h1>
+                <span class="content-info-text publish-time">2026-12-18 09:40</span>
+                """;
+        assertThatThrownBy(() -> MysteelArticleParser.parseTitle(
+                html, "https://jiancai.mysteel.com/m/26121809/ENG.html"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("无法从文章解析行情时间")
+                .hasMessageContaining("工程采购");
+    }
+
+    @Test
     void parseTitle_rejectsMissingTitleAndIncludesRawTitle() {
         String html = articleHtml("其他文章标题", "");
         assertThatThrownBy(() -> MysteelArticleParser.parseTitle(html))

@@ -15,7 +15,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -193,7 +192,8 @@ public class SteelQuoteSyncService {
                             + "请配置有效的 Mysteel 登录 Cookie（LEO_MARKET_STEEL_QUOTE_COOKIE）后重试，"
                             + "或改用 SteelX 行情源");
         }
-        if (!requestedPeriods.isEmpty() && !matchesPeriod(resolvePeriod(articleHtml).label(), requestedPeriods)) {
+        if (!requestedPeriods.isEmpty()
+                && !matchesPeriod(resolvePeriod(articleHtml, articleUrl).label(), requestedPeriods)) {
             return null;
         }
         SteelArticle article;
@@ -218,12 +218,10 @@ public class SteelQuoteSyncService {
         return requestedPeriods.isEmpty() || requestedPeriods.contains(period);
     }
 
-    private TradingPeriod resolvePeriod(String articleHtml) {
+    private TradingPeriod resolvePeriod(String articleHtml, String articleUrl) {
         try {
-            MysteelArticleParser.TitleInfo title = MysteelArticleParser.parseTitle(articleHtml);
-            return TradingPeriod.from(LocalTime.of(
-                    Integer.parseInt(title.hhmm().substring(0, 2)),
-                    Integer.parseInt(title.hhmm().substring(2))));
+            MysteelArticleParser.TitleInfo title = MysteelArticleParser.parseTitle(articleHtml, articleUrl);
+            return TradingPeriod.fromHhmm(title.hhmm());
         } catch (RuntimeException ex) {
             String detail = ex.getMessage();
             String message = (detail == null || detail.isBlank())

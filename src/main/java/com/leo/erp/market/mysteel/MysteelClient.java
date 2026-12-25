@@ -12,6 +12,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -31,8 +32,21 @@ public class MysteelClient {
     /** 同一日期的列表页短时缓存，供同一轮批量处理复用。 */
     private static final long LIST_CACHE_MILLIS = 60_000L;
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    private static final Pattern ARTICLE_LINK = Pattern.compile(
-            "<a href=\"(https://jiancai\\.mysteel\\.com/m/[^\"]+)\"[^>]*title=\"[^\\\"]*");
+    private static final Pattern NLIST_PATTERN = Pattern.compile(
+            "(?is)<ul\\b[^>]*class=[\"'][^\"']*\\bnlist\\b[^\"']*[\"'][^>]*>(.*?)</ul>");
+    private static final Pattern LIST_ITEM_PATTERN = Pattern.compile("(?is)<li\\b[^>]*>(.*?)</li>");
+    private static final Pattern LIST_ITEM_DATE_PATTERN = Pattern.compile(
+            "(?is)<span\\b[^>]*class=[\"'][^\"']*\\bdate\\b[^\"']*[\"'][^>]*>\\s*"
+                    + "(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})");
+    private static final Pattern ANCHOR_TAG_PATTERN = Pattern.compile("(?is)<a\\b([^>]+)>");
+    private static final Pattern HREF_ATTR_PATTERN = Pattern.compile("(?is)\\bhref\\s*=\\s*([\"'])([^\"']+)\\1");
+    private static final Pattern TITLE_ATTR_PATTERN = Pattern.compile("(?is)\\btitle\\s*=\\s*([\"'])([^\"']+)\\1");
+    private static final Pattern ARTICLE_URL_PATTERN = Pattern.compile(
+            "(?i)^(?:https?:)?//jiancai\\.mysteel\\.com/m/[^\\s\"']+$");
+    private static final int MAX_ANCHOR_TEXT_SCAN = 200;
+    private static final int GROUP_YEAR = 1;
+    private static final int GROUP_MONTH = 2;
+    private static final int GROUP_DAY = 3;
 
     private final MysteelProperties properties;
     private final MysteelFetcher fetcher;
@@ -54,10 +68,18 @@ public class MysteelClient {
     /** 在列表页查找指定日期当天所有杭州建筑钢材价格行情文章(按列表顺序, 新→旧)。 */
     public List<String> findArticleUrls(LocalDate date) {
         String listHtml = listHtml(date);
-        Pattern pattern = Pattern.compile(ARTICLE_LINK.pattern()
-                + suffix(date));
         Set<String> urls = new LinkedHashSet<>();
-        pattern.matcher(listHtml).results().forEach(result -> urls.add(result.group(1)));
+        Matcher nlistMatcher = NLIST_PATTERN.matcher(listHtml);
+        if (nlistMatcher.find()) {
+            Matcher itemMatcher = LIST_ITEM_PATTERN.matcher(nlistMatcher.group(1));
+            while (itemMatcher.find()) {
+                String itemHtml = itemMatcher.group(1);
+                LocalDate itemDate = extractListItemDate(itemHtml);
+                collectMatchingUrls(itemHtml, itemDate, date, urls);
+            }
+        } else {
+            collectMatchingUrls(listHtml, null, date, urls);
+        }
         return new ArrayList<>(urls);
     }
 
@@ -66,9 +88,91 @@ public class MysteelClient {
         return fetcher.fetch(articleUrl, "行情文章");
     }
 
-    private static String suffix(LocalDate date) {
-        return date.getMonthValue() + "月" + date.getDayOfMonth()
-                + "日[^\\\"]*杭州市场建筑钢材价格行情\"[^>]*>";
+    private static void collectMatchingUrls(String htmlFragment,
+                                            LocalDate itemDate,
+                                            LocalDate targetDate,
+                                            Set<String> urls) {
+        Matcher anchorMatcher = ANCHOR_TAG_PATTERN.matcher(htmlFragment);
+        while (anchorMatcher.find()) {
+            String attrs = anchorMatcher.group(1);
+            String href = normalizeArticleUrl(extractAttribute(HREF_ATTR_PATTERN, attrs));
+            if (href == null) {
+                continue;
+            }
+            String title = extractAttribute(TITLE_ATTR_PATTERN, attrs);
+            if (title.isEmpty()) {
+                title = extractAnchorInnerText(htmlFragment, anchorMatcher.end());
+            } else {
+                title = MysteelArticleParser.cleanText(title);
+            }
+            if (matchesTargetQuote(href, title, itemDate, targetDate)) {
+                urls.add(href);
+            }
+        }
+    }
+
+    private static boolean matchesTargetQuote(String articleUrl,
+                                              String title,
+                                              LocalDate itemDate,
+                                              LocalDate targetDate) {
+        if (!MysteelArticleParser.isHangzhouQuoteTitle(title)) {
+            return false;
+        }
+        MysteelArticleParser.TitleDate titleDate = MysteelArticleParser.extractDateFromTitle(title);
+        if (titleDate != null) {
+            return titleDate.matches(targetDate);
+        }
+        if (targetDate.equals(itemDate)) {
+            return true;
+        }
+        return targetDate.equals(MysteelArticleParser.extractUrlDate(articleUrl));
+    }
+
+    private static LocalDate extractListItemDate(String itemHtml) {
+        Matcher matcher = LIST_ITEM_DATE_PATTERN.matcher(itemHtml);
+        if (!matcher.find()) {
+            return null;
+        }
+        try {
+            return LocalDate.of(
+                    Integer.parseInt(matcher.group(GROUP_YEAR)),
+                    Integer.parseInt(matcher.group(GROUP_MONTH)),
+                    Integer.parseInt(matcher.group(GROUP_DAY)));
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static String extractAttribute(Pattern pattern, String attrs) {
+        Matcher matcher = pattern.matcher(attrs);
+        return matcher.find() ? matcher.group(2).trim() : "";
+    }
+
+    private static String extractAnchorInnerText(String html, int contentStart) {
+        int endLimit = Math.min(html.length(), contentStart + MAX_ANCHOR_TEXT_SCAN);
+        String window = html.substring(contentStart, endLimit);
+        int closeIndex = window.toLowerCase(java.util.Locale.ROOT).indexOf("</a>");
+        if (closeIndex < 0) {
+            return "";
+        }
+        int nextOpenIndex = window.toLowerCase(java.util.Locale.ROOT).indexOf("<a");
+        if (nextOpenIndex >= 0 && nextOpenIndex < closeIndex) {
+            return "";
+        }
+        return MysteelArticleParser.cleanText(window.substring(0, closeIndex));
+    }
+
+    private static String normalizeArticleUrl(String href) {
+        if (href == null || href.isEmpty() || !ARTICLE_URL_PATTERN.matcher(href).matches()) {
+            return null;
+        }
+        if (href.startsWith("//")) {
+            return "https:" + href;
+        }
+        if (href.startsWith("http://")) {
+            return "https://" + href.substring("http://".length());
+        }
+        return href;
     }
 
     /** 按日期过滤的列表页地址; 站点对未编码的冒号等字符兼容, 这里仍做最小化编码。 */

@@ -122,6 +122,70 @@ class MysteelClientTest {
                 .isEqualTo(LIST_URL + "?keyWord=&startTime=2026-08-10&endTime=2026-08-10");
     }
 
+    @Test
+    void findArticleUrls_兼容12月18日上午缺时间标题与多种变体() {
+        when(properties.getListUrl()).thenReturn(LIST_URL);
+        String html = "x".repeat(12000) + """
+                <ul class="nlist">
+                  <li>
+                    <span class="date">2026-12-18 15:39</span>
+                    ·<a href="https://jiancai.mysteel.com/m/26121815/950F6C2C01BBCBBD.html" title="12月18日(15:40)杭州市场建筑钢材价格行情" target="_blank">12月18日(15:40)杭州市场建筑钢材价格行情</a>
+                  </li>
+                  <li>
+                    <span class="date">2026-12-18 11:52</span>
+                    ·<a title="12月18日（11:50）杭州建筑钢材价格行情（更新）" href="https://jiancai.mysteel.com/m/26121811/72B4E7DF9FBD1485.html" target="_blank">12月18日（11:50）杭州建筑钢材价格行情（更新）</a>
+                  </li>
+                  <li>
+                    <span class="date">2026-12-18 09:40</span>
+                    ·<a href="https://jiancai.mysteel.com/m/26121809/B0F16B99446FE5D5.html" title="12月18日杭州市场建筑钢材价格行情" target="_blank">12月18日杭州市场建筑钢材价格行情</a>
+                  </li>
+                  <li>
+                    <span class="date">2026-12-18 09:35</span>
+                    ·<a href="https://jiancai.mysteel.com/m/26121809/FALLBACK.html" target="_blank">杭州市场建筑钢材早盘报价</a>
+                  </li>
+                </ul>
+                """;
+        when(fetcher.fetch(anyString(), anyString(), any())).thenReturn(html);
+
+        List<String> urls = client.findArticleUrls(LocalDate.of(2026, 12, 18));
+
+        assertThat(urls).containsExactly(
+                "https://jiancai.mysteel.com/m/26121815/950F6C2C01BBCBBD.html",
+                "https://jiancai.mysteel.com/m/26121811/72B4E7DF9FBD1485.html",
+                "https://jiancai.mysteel.com/m/26121809/B0F16B99446FE5D5.html",
+                "https://jiancai.mysteel.com/m/26121809/FALLBACK.html");
+    }
+
+    @Test
+    void findArticleUrls_兼容补零日期且不误匹配跨月与非行情文章() {
+        when(properties.getListUrl()).thenReturn(LIST_URL);
+        String html = "x".repeat(12000) + """
+                <ul class="nlist">
+                  <li>
+                    <span class="date">2026-02-18 09:40</span>
+                    ·<a href="https://jiancai.mysteel.com/m/26021809/OK.html" title="02月18日杭州市场建筑钢材价格行情"></a>
+                  </li>
+                  <li>
+                    <span class="date">2026-12-18 09:40</span>
+                    ·<a href="https://jiancai.mysteel.com/m/26121809/WRONG_MONTH.html" title="12月18日杭州市场建筑钢材价格行情"></a>
+                  </li>
+                  <li>
+                    <span class="date">2026-02-18 10:00</span>
+                    ·<a href="https://jiancai.mysteel.com/m/26021810/ENGINEERING.html" title="2月18日杭州市场建筑钢材工程采购价格行情"></a>
+                  </li>
+                  <li>
+                    <span class="date">2026-02-18 10:10</span>
+                    ·<a href="https://jiancai.mysteel.com/m/26021810/ADJUST.html" title="2月18日杭州市场建筑钢材调价汇总"></a>
+                  </li>
+                </ul>
+                """;
+        when(fetcher.fetch(anyString(), anyString(), any())).thenReturn(html);
+
+        List<String> urls = client.findArticleUrls(LocalDate.of(2026, 2, 18));
+
+        assertThat(urls).containsExactly("https://jiancai.mysteel.com/m/26021809/OK.html");
+    }
+
     /** 取出客户端传给传输层的内容校验函数。 */
     @SuppressWarnings("unchecked")
     private Consumer<String> capturedContentCheck() {

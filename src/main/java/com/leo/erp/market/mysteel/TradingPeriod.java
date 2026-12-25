@@ -13,6 +13,7 @@ public enum TradingPeriod {
 
     private static final LocalTime NOON_START = LocalTime.of(11, 0);
     private static final LocalTime AFTERNOON_START = LocalTime.of(14, 0);
+    private static final int HHMM_LENGTH = 4;
 
     private final String label;
 
@@ -29,6 +30,16 @@ public enum TradingPeriod {
             return MORNING;
         }
         return time.isBefore(AFTERNOON_START) ? NOON : AFTERNOON;
+    }
+
+    /** 从 4 位 HHmm 文本(如 0940/1540)推导交易时段。 */
+    public static TradingPeriod fromHhmm(String hhmm) {
+        if (hhmm == null || hhmm.length() != HHMM_LENGTH) {
+            throw new IllegalArgumentException("非法行情时间: " + hhmm);
+        }
+        return from(LocalTime.of(
+                Integer.parseInt(hhmm.substring(0, 2)),
+                Integer.parseInt(hhmm.substring(2))));
     }
 
     public static TradingPeriod fromLabel(String label) {
