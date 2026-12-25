@@ -19,13 +19,18 @@ import {
   verifyCollabToken,
 } from './auth.js'
 import type { CollabConfig } from './config.js'
+import { writeDocVersion } from './doc-model.js'
 import { CollabAuthError, isCollabAuthError } from './errors.js'
 import { buildHealthPayload, type HealthPayload } from './health.js'
 import type { Logger } from './logger.js'
 import { CollabMaterializer } from './materializer.js'
-import { SYSTEM_ACTOR_ID } from './materializer-support.js'
+import { SERVER_SYNC_ORIGIN, SYSTEM_ACTOR_ID } from './materializer-support.js'
 import { CollabPersistence } from './persistence.js'
 import { QuoteMaterializer } from './quote-materializer.js'
+import {
+  applyQuoteSheetDocPatch,
+  writeQuoteSheetVersion,
+} from './quote-sheet-model.js'
 import type { CollabRedis, CollabStructureEvent } from './redis.js'
 import { isSupportedRoom, parseRoom } from './room.js'
 import type {
@@ -120,6 +125,7 @@ export function createCollabServer(
   const activeRoomSockets = new Map<string, Set<string>>()
   let activeHeartbeatTimer: NodeJS.Timeout | null = null
   let compactTimer: NodeJS.Timeout | null = null
+  let shuttingDown = false
 
   const markRoomSocketConnected = (room: string, socketId: string): void => {
     let sockets = activeRoomSockets.get(room)
@@ -141,18 +147,23 @@ export function createCollabServer(
     }
   }
 
-  const markRoomSocketDisconnected = (room: string, socketId: string): void => {
+  const detachRoomSocket = (room: string, socketId: string): void => {
     const sockets = activeRoomSockets.get(room)
     if (!sockets) return
     sockets.delete(socketId)
-    if (sockets.size > 0) return
+  }
+
+  const clearRoomActiveIfIdle = async (room: string): Promise<void> => {
+    const sockets = activeRoomSockets.get(room)
+    if (sockets && sockets.size > 0) return
     activeRoomSockets.delete(room)
-    if (deps.redis) {
-      void deps.redis.clearRoomActive(room).catch((error: unknown) => {
-        logger.warn('清理协作活跃标记失败', {
-          room,
-          error: error instanceof Error ? error.message : String(error),
-        })
+    if (!deps.redis) return
+    try {
+      await deps.redis.clearRoomActive(room)
+    } catch (error: unknown) {
+      logger.warn('清理协作活跃标记失败', {
+        room,
+        error: error instanceof Error ? error.message : String(error),
       })
     }
   }
@@ -165,6 +176,12 @@ export function createCollabServer(
     retryBaseMs: config.materializeRetryBaseMs,
     retryMaxMs: config.materializeRetryMaxMs,
     onMaterialized: async (event) => {
+      const activeDoc = server.hocuspocus.documents.get(event.room) as
+        | Y.Doc
+        | undefined
+      if (activeDoc) {
+        writeDocVersion(activeDoc, event.version, SERVER_SYNC_ORIGIN)
+      }
       logger.info('清单已物化，广播变更', {
         listId: event.listId,
         version: event.version,
@@ -185,6 +202,32 @@ export function createCollabServer(
     maxDebounceMs: config.maxDebounceMs,
     retryBaseMs: config.materializeRetryBaseMs,
     retryMaxMs: config.materializeRetryMaxMs,
+    onMaterialized: async (event) => {
+      const activeDoc = server.hocuspocus.documents.get(event.room) as
+        | Y.Doc
+        | undefined
+      if (activeDoc) {
+        writeQuoteSheetVersion(activeDoc, event.version, SERVER_SYNC_ORIGIN)
+      }
+      logger.info('报价单已物化，同步版本号到文档', {
+        room: event.room,
+        sheetId: event.sheetId,
+        version: event.version,
+        updated: event.updated,
+        lagMs: event.lagMs,
+      })
+    },
+    onLockedTonRejected: async (event) => {
+      const activeDoc = server.hocuspocus.documents.get(event.room) as
+        | Y.Doc
+        | undefined
+      if (!activeDoc) return
+      const upsert = new Map<string, { ton: number | null }>()
+      for (const [itemId, ton] of event.revertedTons) {
+        upsert.set(itemId, { ton })
+      }
+      applyQuoteSheetDocPatch(activeDoc, { upsert }, SERVER_SYNC_ORIGIN)
+    },
   })
 
   /** 按房间前缀路由到对应物化器。 */
@@ -314,8 +357,16 @@ export function createCollabServer(
     },
 
     /** 每次变更：追加增量 update（持久化）+ 记入物化 pending（按用户归因）。 */
-    onChange: async ({ documentName, document, update, context }) => {
+    onChange: async ({
+      documentName,
+      document,
+      update,
+      context,
+      transactionOrigin,
+    }) => {
       persistence.recordUpdate(documentName, update)
+      // 服务端主动回写（基线同步 / 版本号回写 / 锁定回退）不再进入 observe，避免循环物化。
+      if (transactionOrigin === SERVER_SYNC_ORIGIN) return
       try {
         const actorId = actorIdOf(context)
         if (isQuoteRoom(documentName)) {
@@ -348,16 +399,19 @@ export function createCollabServer(
       }
     },
 
-    /** 断连即 flush：文档快照 + 物化 pending 都刷干净。 */
+    /** 断连即 flush：先刷完文档快照与物化 pending，再清理 Redis 活跃标记。 */
     onDisconnect: async ({ documentName, context, socketId }) => {
       if (context?.userId) connections.remove(context.userId, socketId)
-      markRoomSocketDisconnected(documentName, socketId)
+      detachRoomSocket(documentName, socketId)
       await Promise.allSettled([
         persistence.flushRoom(documentName),
         isQuoteRoom(documentName)
           ? quoteMaterializer.flushRoom(documentName)
           : materializer.flushRoom(documentName),
       ])
+      if (!shuttingDown) {
+        await clearRoomActiveIfIdle(documentName)
+      }
     },
 
     onDestroy: async () => {
@@ -468,6 +522,7 @@ export function createCollabServer(
       })
     },
     async stop(): Promise<void> {
+      shuttingDown = true
       logger.info('开始优雅退出', {
         shutdownTimeoutMs: config.shutdownTimeoutMs,
       })
@@ -485,15 +540,8 @@ export function createCollabServer(
         config.shutdownTimeoutMs,
         'server.destroy',
       )
-      // 2) 清理残留的 Redis 活跃房间标记，让降级 REST 写立即可用。
-      if (deps.redis && activeRoomSockets.size > 0) {
-        const roomsToClear = [...activeRoomSockets.keys()]
-        activeRoomSockets.clear()
-        await Promise.allSettled(
-          roomsToClear.map((room) => deps.redis?.clearRoomActive(room)),
-        )
-      }
-      // 3) 刷掉增量与物化（幂等，失败也只记日志，不阻塞退出）。
+      // 2) 先刷完所有增量与物化（幂等，失败也只记日志，不阻塞退出），
+      //    确保协作侧待落库数据写完前不放行 Java REST 写入。
       const flushes = await Promise.allSettled([
         persistence.flushAll(),
         materializer.flushAll(),
@@ -511,6 +559,14 @@ export function createCollabServer(
             },
           )
         }
+      }
+      // 3) 仅在 flushAll 全部结束后再清理残留的 Redis 活跃房间标记，放行降级 REST 写。
+      if (deps.redis && activeRoomSockets.size > 0) {
+        const roomsToClear = [...activeRoomSockets.keys()]
+        activeRoomSockets.clear()
+        await Promise.allSettled(
+          roomsToClear.map((room) => deps.redis?.clearRoomActive(room)),
+        )
       }
       // 4) 关闭 Redis 与数据库连接（同一实例只关一次，见 index.ts 的装配）。
       await deps.redis?.quit().catch((error: unknown) => {

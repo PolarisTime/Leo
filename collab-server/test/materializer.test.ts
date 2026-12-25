@@ -160,19 +160,59 @@ describe('物化器：差异写与幂等', () => {
     materializer.dispose()
   })
 
-  it('有状态但无价格（如无货）仍然落库', async () => {
+  it('有价格且标记缺货（OUT_OF_STOCK）保留原价落库', async () => {
     const store = seedStore()
     const materializer = createMaterializer(store)
     const doc = makeDoc()
     await materializer.syncOnLoad(ROOM, doc)
 
-    setCell(doc, CELL, { price: null, status: 'OUT_OF_STOCK', remark: '' })
+    setCell(doc, CELL, { price: 3280, status: 'OUT_OF_STOCK', remark: '' })
     await materializer.observe(ROOM, doc, '9001')
     await materializer.flushRoom(ROOM)
 
     const item = store.getItem(LIST_ID, CELL_KEY)
-    assert.equal(item?.price, null)
+    assert.equal(item?.price, 3280)
     assert.equal(item?.status, 'OUT_OF_STOCK')
+    materializer.dispose()
+  })
+
+  it('无价格（price=null）即使带 OUT_OF_STOCK 或备注也不落成幽灵行（与 SupplierPriceService.saveItems 对齐）', async () => {
+    const store = seedStore()
+    const materializer = createMaterializer(store)
+    const doc = makeDoc()
+    await materializer.syncOnLoad(ROOM, doc)
+
+    setCell(doc, CELL, { price: null, status: 'OUT_OF_STOCK', remark: '缺货' })
+    await materializer.observe(ROOM, doc, '9001')
+    const result = await materializer.flushRoom(ROOM)
+
+    assert.equal(result, null)
+    assert.equal(store.getItem(LIST_ID, CELL_KEY), undefined)
+    assert.equal(store.lists.get(LIST_ID)?.version, 0)
+    assert.equal(store.audits.length, 0)
+    materializer.dispose()
+  })
+
+  it('清空既有缺货格的价格（保留旧 status/remark）→ 删除条目并记清空审计', async () => {
+    const store = seedStore()
+    const materializer = createMaterializer(store)
+    const doc = makeDoc()
+    await materializer.syncOnLoad(ROOM, doc)
+
+    setCell(doc, CELL, { price: 3280, status: 'OUT_OF_STOCK', remark: '缺货' })
+    await materializer.observe(ROOM, doc, '9001')
+    await materializer.flushRoom(ROOM)
+    assert.ok(store.getItem(LIST_ID, CELL_KEY))
+
+    setCell(doc, CELL, { price: null, status: 'OUT_OF_STOCK', remark: '缺货' })
+    await materializer.observe(ROOM, doc, '9002')
+    const result = await materializer.flushRoom(ROOM)
+
+    assert.equal(result?.deleted, 1)
+    assert.equal(store.getItem(LIST_ID, CELL_KEY), undefined)
+    assert.equal(store.audits.at(-1)?.price, null)
+    assert.equal(store.audits.at(-1)?.priceStatus, null)
+    assert.equal(store.audits.at(-1)?.remark, null)
     materializer.dispose()
   })
 

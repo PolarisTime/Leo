@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { QueryResult, QueryResultRow } from 'pg'
+import * as Y from 'yjs'
 import { createLogger } from '../src/logger.js'
 import type { ClientLike, PoolLike } from '../src/postgres.js'
 import { createSnowflakeGenerator } from '../src/snowflake.js'
@@ -100,9 +101,23 @@ const REQUIRED_TABLES = {
     'released_at',
     'warehouse',
   ],
-  // 报单比价房间（quote-sheet）：边车只读 sheet 版本 + 明细行的 ton/remark
-  mk_quote_sheet: ['id', 'version', 'deleted_flag', 'updated_at'],
-  mk_quote_item: ['id', 'sheet_id', 'line_no', 'row_type', 'ton', 'remark'],
+  // 报单比价房间（quote-sheet）：边车只读 sheet 版本/锁标志 + 明细行的 ton/remark/locked
+  mk_quote_sheet: [
+    'id',
+    'version',
+    'deleted_flag',
+    'spec_quantity_locked',
+    'updated_at',
+  ],
+  mk_quote_item: [
+    'id',
+    'sheet_id',
+    'line_no',
+    'row_type',
+    'ton',
+    'remark',
+    'locked',
+  ],
 }
 
 function schemaRows(
@@ -567,5 +582,362 @@ describe('PostgresStore 初始文档来源', () => {
     await store.init()
 
     assert.equal(await store.loadInitialList('unknown-room'), null)
+  })
+})
+
+describe('PostgresStore 崩溃恢复：loadDocState 合并增量更新', () => {
+  it('合并快照与按 id ASC 排序的增量更新，不丢失 debounce 窗口内的编辑', async () => {
+    const source = new Y.Doc()
+    const captured: Uint8Array[] = []
+    source.on('update', (update: Uint8Array) => captured.push(update))
+
+    source.getMap('cells').set('k1', 3100)
+    const snapshot = Y.encodeStateAsUpdate(source)
+    const overlapUpdate = captured[0]
+
+    captured.length = 0
+    source.getMap('cells').set('k2', 3200)
+    source.getMap('cells').set('k3', 3300)
+    const [inc1, inc2] = captured
+
+    const pool = new FakePool(
+      withSchema((text) => {
+        if (text.includes('FROM mk_supplier_price_collab_doc')) {
+          return [{ state: Buffer.from(snapshot) }]
+        }
+        if (text.includes('FROM mk_supplier_price_collab_update')) {
+          // 即使包含已合入快照的旧增量，Yjs 合并也应幂等且保留所有后续增量。
+          return [
+            { update_blob: Buffer.from(overlapUpdate) },
+            { update_blob: Buffer.from(inc1) },
+            { update_blob: Buffer.from(inc2) },
+          ]
+        }
+        return []
+      }),
+    )
+    const store = createStore(pool)
+    await store.init()
+    pool.queries.length = 0
+
+    const loaded = await store.loadDocState('supplier-price-list:1001')
+    assert.ok(loaded)
+
+    const updateQuery = pool
+      .texts()
+      .find((text) => text.includes('FROM mk_supplier_price_collab_update'))
+    assert.ok(updateQuery?.includes('ORDER BY id ASC'))
+
+    const restored = new Y.Doc()
+    Y.applyUpdate(restored, loaded)
+    assert.equal(restored.getMap('cells').get('k1'), 3100)
+    assert.equal(restored.getMap('cells').get('k2'), 3200)
+    assert.equal(restored.getMap('cells').get('k3'), 3300)
+
+    source.destroy()
+    restored.destroy()
+  })
+
+  it('首次快照未落盘前崩溃：仅凭增量表记录也能恢复文档', async () => {
+    const source = new Y.Doc()
+    const captured: Uint8Array[] = []
+    source.on('update', (update: Uint8Array) => captured.push(update))
+    source.getMap('cells').set('only-inc', 3450)
+
+    const pool = new FakePool(
+      withSchema((text) => {
+        if (text.includes('FROM mk_supplier_price_collab_doc')) return []
+        if (text.includes('FROM mk_supplier_price_collab_update')) {
+          return captured.map((u) => ({ update_blob: Buffer.from(u) }))
+        }
+        return []
+      }),
+    )
+    const store = createStore(pool)
+    await store.init()
+
+    const loaded = await store.loadDocState('supplier-price-list:1002')
+    assert.ok(loaded)
+    const restored = new Y.Doc()
+    Y.applyUpdate(restored, loaded)
+    assert.equal(restored.getMap('cells').get('only-inc'), 3450)
+
+    source.destroy()
+    restored.destroy()
+  })
+
+  it('快照表与增量表均无记录时返回 null', async () => {
+    const pool = new FakePool()
+    const store = createStore(pool)
+    await store.init()
+
+    assert.equal(await store.loadDocState('supplier-price-list:empty'), null)
+  })
+})
+
+describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / locked）', () => {
+  it('未锁定时同事务更新 ton 与 remark，并带 AND locked = false 双重保护', async () => {
+    const pool = new FakePool(
+      withSchema((text) => {
+        if (text.includes('SELECT version, spec_quantity_locked')) {
+          return [{ version: '2', spec_quantity_locked: false }]
+        }
+        if (text.includes('SELECT id, ton, remark, locked')) {
+          return [{ id: '1001', ton: '10', remark: '旧备注', locked: false }]
+        }
+        if (text.includes('UPDATE mk_quote_item')) return [{ id: '1001' }]
+        if (text.includes('UPDATE mk_quote_sheet')) return [{ version: '3' }]
+        return []
+      }),
+    )
+    const store = createStore(pool)
+    await store.init()
+    pool.queries.length = 0
+
+    const result = await store.applyQuoteChanges({
+      room: 'quote-sheet:900',
+      sheetId: '900',
+      actorId: '7001',
+      changes: [{ itemId: '1001', ton: 15, remark: '新备注', actorId: '7001' }],
+    })
+
+    assert.deepEqual(result, { version: '3', updated: 1 })
+    const itemUpdate = pool.queries.find((q) =>
+      q.text.includes('UPDATE mk_quote_item'),
+    )
+    assert.ok(itemUpdate?.text.includes('SET ton = $2'))
+    assert.ok(itemUpdate?.text.includes('AND locked = false'))
+    assert.equal(itemUpdate?.values?.[1], 15)
+    assert.equal(itemUpdate?.values?.[2], '新备注')
+  })
+
+  it('单据 spec_quantity_locked=true：跳过 ton 更新，仍放行 remark 更新', async () => {
+    const pool = new FakePool(
+      withSchema((text) => {
+        if (text.includes('SELECT version, spec_quantity_locked')) {
+          return [{ version: '4', spec_quantity_locked: true }]
+        }
+        if (text.includes('SELECT id, ton, remark, locked')) {
+          return [{ id: '1001', ton: '10', remark: '旧备注', locked: false }]
+        }
+        if (text.includes('UPDATE mk_quote_item')) return [{ id: '1001' }]
+        if (text.includes('UPDATE mk_quote_sheet')) return [{ version: '5' }]
+        return []
+      }),
+    )
+    const store = createStore(pool)
+    await store.init()
+    pool.queries.length = 0
+
+    const result = await store.applyQuoteChanges({
+      room: 'quote-sheet:900',
+      sheetId: '900',
+      actorId: '7001',
+      changes: [
+        { itemId: '1001', ton: 99, remark: '锁定下改备注', actorId: '7001' },
+      ],
+    })
+
+    assert.equal(result.version, '5')
+    assert.equal(result.updated, 1)
+    assert.deepEqual(result.skippedLockedTonItemIds, ['1001'])
+    assert.deepEqual(result.appliedRecords?.get('1001'), {
+      ton: 10,
+      remark: '锁定下改备注',
+    })
+    const itemUpdate = pool.queries.find((q) =>
+      q.text.includes('UPDATE mk_quote_item'),
+    )
+    assert.ok(itemUpdate)
+    assert.ok(!itemUpdate.text.includes('ton ='))
+    assert.ok(itemUpdate.text.includes('SET remark = $2'))
+    assert.equal(itemUpdate.values?.[1], '锁定下改备注')
+  })
+
+  it('单据 spec_quantity_locked=true 且仅改 ton：不发 UPDATE、不自增版本号', async () => {
+    const pool = new FakePool(
+      withSchema((text) => {
+        if (text.includes('SELECT version, spec_quantity_locked')) {
+          return [{ version: '4', spec_quantity_locked: true }]
+        }
+        if (text.includes('SELECT id, ton, remark, locked')) {
+          return [{ id: '1001', ton: '10', remark: '旧备注', locked: false }]
+        }
+        return []
+      }),
+    )
+    const store = createStore(pool)
+    await store.init()
+    pool.queries.length = 0
+
+    const result = await store.applyQuoteChanges({
+      room: 'quote-sheet:900',
+      sheetId: '900',
+      actorId: '7001',
+      changes: [{ itemId: '1001', ton: 99, remark: '旧备注', actorId: '7001' }],
+    })
+
+    assert.equal(result.version, '4')
+    assert.equal(result.updated, 0)
+    assert.deepEqual(result.skippedLockedTonItemIds, ['1001'])
+    assert.ok(
+      !pool.texts().some((text) => text.startsWith('UPDATE mk_quote_item')),
+    )
+    assert.ok(
+      !pool.texts().some((text) => text.startsWith('UPDATE mk_quote_sheet')),
+    )
+  })
+
+  it('行级 mk_quote_item.locked=true：跳过锁定行 ton、放行其 remark，并正常更新未锁行 ton', async () => {
+    const pool = new FakePool(
+      withSchema((text) => {
+        if (text.includes('SELECT version, spec_quantity_locked')) {
+          return [{ version: '1', spec_quantity_locked: false }]
+        }
+        if (text.includes('SELECT id, ton, remark, locked')) {
+          return [
+            { id: '1001', ton: '10', remark: '原A', locked: true },
+            { id: '1002', ton: '5', remark: null, locked: false },
+          ]
+        }
+        if (text.includes('UPDATE mk_quote_item')) return [{ id: 'ok' }]
+        if (text.includes('UPDATE mk_quote_sheet')) return [{ version: '2' }]
+        return []
+      }),
+    )
+    const store = createStore(pool)
+    await store.init()
+    pool.queries.length = 0
+
+    const result = await store.applyQuoteChanges({
+      room: 'quote-sheet:900',
+      sheetId: '900',
+      actorId: '7001',
+      changes: [
+        { itemId: '1001', ton: 88, remark: '新A', actorId: '7001' },
+        { itemId: '1002', ton: 12, remark: null, actorId: '7001' },
+      ],
+    })
+
+    assert.equal(result.version, '2')
+    assert.equal(result.updated, 2)
+    assert.deepEqual(result.skippedLockedTonItemIds, ['1001'])
+    assert.deepEqual(result.appliedRecords?.get('1001'), {
+      ton: 10,
+      remark: '新A',
+    })
+    assert.deepEqual(result.appliedRecords?.get('1002'), {
+      ton: 12,
+      remark: null,
+    })
+
+    const itemUpdates = pool.queries.filter((q) =>
+      q.text.includes('UPDATE mk_quote_item'),
+    )
+    assert.equal(itemUpdates.length, 2)
+    // 1001 只改 remark，不碰 ton
+    assert.equal(itemUpdates[0]?.values?.[0], '1001')
+    assert.ok(!itemUpdates[0]?.text.includes('ton ='))
+    // 1002 正常改 ton
+    assert.equal(itemUpdates[1]?.values?.[0], '1002')
+    assert.ok(itemUpdates[1]?.text.includes('SET ton = $2'))
+    assert.equal(itemUpdates[1]?.values?.[1], 12)
+  })
+})
+
+describe('PostgresStore price=null + OUT_OF_STOCK 持久化对齐', () => {
+  it('existedBefore=false 且 price=null + OUT_OF_STOCK：不插幽灵行、不加版本号、不写审计', async () => {
+    const pool = new FakePool(
+      withSchema((text) => {
+        if (text.includes('SELECT version FROM mk_supplier_price_list')) {
+          return [{ version: '6' }]
+        }
+        return []
+      }),
+    )
+    const store = createStore(pool)
+    await store.init()
+    pool.queries.length = 0
+
+    const result = await store.applyChanges({
+      room: 'supplier-price-list:1001',
+      listId: '1001',
+      changes: [
+        {
+          cellKey: CELL_KEY,
+          parts: CELL,
+          next: { price: null, status: 'OUT_OF_STOCK', remark: '无货' },
+          actorId: '9001',
+          existedBefore: false,
+        },
+      ],
+      quotedOn: null,
+      actorId: '9001',
+    })
+
+    assert.deepEqual(result, {
+      version: '6',
+      upserted: 0,
+      deleted: 0,
+      audited: 0,
+    })
+    assert.ok(
+      !pool
+        .texts()
+        .some((text) => text.startsWith('INSERT INTO mk_supplier_price_item')),
+    )
+    assert.ok(
+      !pool
+        .texts()
+        .some((text) => text.startsWith('UPDATE mk_supplier_price_list')),
+    )
+  })
+
+  it('existedBefore=true 且 price=null + OUT_OF_STOCK：走 DELETE 且审计记全空', async () => {
+    const pool = new FakePool(
+      withSchema((text) => {
+        if (text.includes('UPDATE mk_supplier_price_list')) {
+          return [{ version: '7' }]
+        }
+        return []
+      }),
+    )
+    const store = createStore(pool)
+    await store.init()
+    pool.queries.length = 0
+
+    const result = await store.applyChanges({
+      room: 'supplier-price-list:1001',
+      listId: '1001',
+      changes: [
+        {
+          cellKey: CELL_KEY,
+          parts: CELL,
+          next: { price: null, status: 'OUT_OF_STOCK', remark: '无货' },
+          actorId: '9001',
+          existedBefore: true,
+        },
+      ],
+      quotedOn: null,
+      actorId: '9001',
+    })
+
+    assert.deepEqual(result, {
+      version: '7',
+      upserted: 0,
+      deleted: 1,
+      audited: 1,
+    })
+    assert.ok(
+      pool
+        .texts()
+        .some((text) => text.startsWith('DELETE FROM mk_supplier_price_item')),
+    )
+    const auditInsert = pool.queries.find((q) =>
+      q.text.includes('INSERT INTO mk_supplier_price_cell_op'),
+    )
+    assert.equal(auditInsert?.values?.[3], null)
+    assert.equal(auditInsert?.values?.[4], null)
+    assert.equal(auditInsert?.values?.[5], null)
   })
 })

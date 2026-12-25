@@ -15,6 +15,7 @@ import {
   type PriceStatus,
   toDbCellKey,
 } from '../doc-model.js'
+import { mergeDocState } from '../persistence.js'
 import type { QuoteSheetItemRecord } from '../quote-sheet-model.js'
 import type {
   CollabDocStore,
@@ -56,6 +57,8 @@ export interface MemoryAuditRow {
 export interface MemoryQuoteSheetRow {
   sheetId: string
   version: number
+  /** 单据级规格数量锁（与 `mk_quote_sheet.spec_quantity_locked` 对齐）。 */
+  specQuantityLocked?: boolean
 }
 
 /** 报价单行（只含可协作的 ton/remark，与 `mk_quote_item` 对齐）。 */
@@ -65,6 +68,8 @@ export interface MemoryQuoteItemRow {
   lineNo: number
   ton: number | null
   remark: string | null
+  /** 行级编辑锁（与 `mk_quote_item.locked` 对齐）。 */
+  locked?: boolean
 }
 
 export interface MemoryStoreSeed {
@@ -114,7 +119,10 @@ export class MemoryStore
   }
 
   async loadDocState(room: string): Promise<Uint8Array | null> {
-    return this.docs.get(room) ?? null
+    return mergeDocState(
+      this.docs.get(room) ?? null,
+      this.updates.get(room) ?? [],
+    )
   }
 
   async saveDocState(room: string, state: Uint8Array): Promise<void> {
@@ -236,8 +244,24 @@ export class MemoryStore
       throw new Error(`价格表 ${request.listId} 不存在（内存存储）`)
     }
 
+    const normalizedChanges = request.changes.map((change) => ({
+      ...change,
+      // 与 SupplierPriceService.saveItems 单一口径对齐：price === null 不落库。
+      next:
+        change.next !== null && isMeaningfulCell(change.next)
+          ? change.next
+          : null,
+    }))
+    const hasActionableChange =
+      request.quotedOn !== null ||
+      normalizedChanges.some(
+        (change) =>
+          change.next !== null ||
+          this.items.has(itemKey(request.listId, change.cellKey)),
+      )
+
     // 空变更不写库、不加版本：这是「重复 store 不重复插入」的核心保证。
-    if (request.changes.length === 0 && request.quotedOn === null) {
+    if (!hasActionableChange) {
       return {
         version: String(list.version),
         upserted: 0,
@@ -252,7 +276,7 @@ export class MemoryStore
     let upserted = 0
     let deleted = 0
     let audited = 0
-    for (const change of request.changes) {
+    for (const change of normalizedChanges) {
       const existing = this.items.get(itemKey(request.listId, change.cellKey))
       const meaningful = change.next !== null
       if (meaningful) {
@@ -351,17 +375,48 @@ export class MemoryStore
     if (!sheet) {
       throw new Error(`报价单 ${request.sheetId} 不存在（内存存储）`)
     }
-    sheet.version += 1
+    const sheetLocked = Boolean(sheet.specQuantityLocked)
+    const skippedLockedTonItemIds: string[] = []
+    const appliedRecords = new Map<string, QuoteSheetItemRecord>()
     let updated = 0
+
     for (const change of request.changes) {
       const row = this.quoteItems.get(change.itemId)
       // 只更新已存在的行：行结构归 REST 管，物化不插入、不删除。
       if (!row || row.sheetId !== request.sheetId) continue
-      row.ton = change.ton
-      row.remark = change.remark
-      updated += 1
+      const normalizedRemark =
+        change.remark === null || change.remark.length === 0
+          ? null
+          : change.remark
+      const tonLocked = sheetLocked || Boolean(row.locked)
+      const tonChanged = change.ton !== row.ton
+      const remarkChanged = normalizedRemark !== row.remark
+
+      if (tonLocked && tonChanged) {
+        skippedLockedTonItemIds.push(change.itemId)
+      }
+
+      const writeTon = !tonLocked && tonChanged
+      const writeRemark = remarkChanged
+      if (writeTon) row.ton = change.ton
+      if (writeRemark) row.remark = normalizedRemark
+      appliedRecords.set(change.itemId, { ton: row.ton, remark: row.remark })
+      if (writeTon || writeRemark) {
+        updated += 1
+      }
     }
-    return { version: String(sheet.version), updated }
+
+    if (updated > 0) {
+      sheet.version += 1
+    }
+
+    return {
+      version: String(sheet.version),
+      updated,
+      ...(skippedLockedTonItemIds.length > 0
+        ? { skippedLockedTonItemIds, appliedRecords }
+        : {}),
+    }
   }
 
   /** 供测试直接断言某行的当前 SQL 值。 */

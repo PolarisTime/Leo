@@ -198,4 +198,42 @@ describe('CollabPersistence', () => {
     assert.equal(store.updates.get(ROOM)?.length, 1)
     assert.equal(persistence.metrics().pendingUpdates, 0)
   })
+
+  it('崩溃恢复：fetchState 合并快照与未压缩增量，不丢 debounce 窗口内的编辑', async () => {
+    const store = new MemoryStore()
+    const persistence = new CollabPersistence({
+      store,
+      logger: silentLogger(),
+      bootstrapFromSql: false,
+      persistUpdates: true,
+      updateFlushDelayMs: 5,
+    })
+
+    const doc = new Y.Doc()
+    const captured: Uint8Array[] = []
+    doc.on('update', (update: Uint8Array) => captured.push(update))
+
+    // 首次编辑写入快照
+    doc.getMap('cells').set('a', 3100)
+    await persistence.storeState(ROOM, Y.encodeStateAsUpdate(doc))
+
+    // 后续编辑只写进了增量表（模拟快照 debounce 未落盘前进程崩溃）
+    captured.length = 0
+    doc.getMap('cells').set('b', 3200)
+    doc.getMap('cells').set('c', 3300)
+    for (const update of captured) {
+      persistence.recordUpdate(ROOM, update)
+    }
+    await persistence.flushAll()
+
+    const recovered = await persistence.fetchState(ROOM)
+    assert.ok(recovered)
+    const restored = decodeState(recovered)
+    assert.equal(restored.getMap('cells').get('a'), 3100)
+    assert.equal(restored.getMap('cells').get('b'), 3200)
+    assert.equal(restored.getMap('cells').get('c'), 3300)
+
+    doc.destroy()
+    restored.destroy()
+  })
 })

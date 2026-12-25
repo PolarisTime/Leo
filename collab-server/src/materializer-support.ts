@@ -10,6 +10,14 @@
 export const SYSTEM_ACTOR_ID = '0'
 
 /**
+ * 服务端同步写回 Y.Doc 时使用的非用户事务 origin（基线重载 / 版本号回写 / 锁定字段回退）。
+ *
+ * <p>Hocuspocus 仍会把变更广播给在线客户端并落盘快照，但 `server.ts` 的 `onChange`
+ * 会跳过该 origin 的二次 `observe`，避免服务端写回触发无意义的反向物化循环。</p>
+ */
+export const SERVER_SYNC_ORIGIN = 'collab-server:sync'
+
+/**
  * 指数退避：首次失败用 `base`，之后翻倍，封顶 `max`。
  *
  * @param currentDelay 当前已排的退避时长（0 = 还没退避过）

@@ -22,6 +22,7 @@
  */
 
 import * as Y from 'yjs'
+import { SERVER_SYNC_ORIGIN } from './materializer-support.js'
 
 export const QUOTE_SHEET_META_FIELD = 'meta'
 export const QUOTE_SHEET_ITEMS_FIELD = 'items'
@@ -49,6 +50,14 @@ export interface QuoteSheetSnapshot {
 export interface QuoteSheetItemRecord {
   ton: number | null
   remark: string | null
+}
+
+/** 增量同步 SQL 权威值到 Y.Doc 的补丁。 */
+export interface QuoteSheetDocPatch {
+  /** 按字段更新：`null` 表示删键（清空），`undefined` 表示保持该字段不动。 */
+  upsert?: ReadonlyMap<string, { ton?: number | null; remark?: string | null }>
+  /** 从文档移除已被 REST 删除的行。 */
+  remove?: readonly string[]
 }
 
 const MAX_REMARK_LENGTH = 255
@@ -159,4 +168,124 @@ export function writeQuoteSheetSnapshot(
       itemsMap.set(itemId, item)
     }
   })
+}
+
+/**
+ * 将最新数据库版本号写回 Y.Doc 的 `meta.version`（默认使用服务端 origin）。
+ *
+ * <p>版本号未变化或不是有限数字时不开启 Yjs 事务，避免多余广播。</p>
+ */
+export function writeQuoteSheetVersion(
+  doc: Y.Doc,
+  version: string | number,
+  origin: unknown = SERVER_SYNC_ORIGIN,
+): boolean {
+  const numeric =
+    typeof version === 'number'
+      ? version
+      : typeof version === 'string' && /^\d+$/.test(version.trim())
+        ? Number(version.trim())
+        : Number.NaN
+  if (!Number.isFinite(numeric)) return false
+  const metaMap = doc.getMap<unknown>(QUOTE_SHEET_META_FIELD)
+  if (metaMap.get('version') === numeric) return false
+  doc.transact(() => {
+    metaMap.set('version', numeric)
+  }, origin)
+  return true
+}
+
+/**
+ * 将服务端 SQL 权威值增量同步回 Y.Doc（默认使用服务端 origin）。
+ *
+ * <p>仅写入真正发生变化的字段；无任何实际变更时不开启 Yjs 事务。</p>
+ */
+export function applyQuoteSheetDocPatch(
+  doc: Y.Doc,
+  patch: QuoteSheetDocPatch,
+  origin: unknown = SERVER_SYNC_ORIGIN,
+): boolean {
+  const itemsMap = doc.getMap<Y.Map<unknown>>(QUOTE_SHEET_ITEMS_FIELD)
+  const removeIds = (patch.remove ?? []).filter((id) => itemsMap.has(id))
+  const upsertEntries: Array<
+    [string, { ton?: number | null; remark?: string | null }]
+  > = []
+
+  if (patch.upsert) {
+    for (const [itemId, fields] of patch.upsert) {
+      if (!/^\d+$/.test(itemId)) continue
+      const existing = itemsMap.get(itemId)
+      const currentTon =
+        existing instanceof Y.Map
+          ? (toFiniteNumber(existing.get('ton')) ?? null)
+          : null
+      const currentRemark =
+        existing instanceof Y.Map
+          ? (toNonEmptyText(existing.get('remark')) ?? null)
+          : null
+      const normalizedTon =
+        fields.ton === undefined
+          ? undefined
+          : fields.ton !== null && Number.isFinite(fields.ton)
+            ? fields.ton
+            : null
+      const normalizedRemark =
+        fields.remark === undefined
+          ? undefined
+          : fields.remark !== null && fields.remark !== ''
+            ? fields.remark.length > MAX_REMARK_LENGTH
+              ? fields.remark.slice(0, MAX_REMARK_LENGTH)
+              : fields.remark
+            : null
+
+      const needsCreate = !(existing instanceof Y.Map)
+      const tonDiffers =
+        normalizedTon !== undefined && currentTon !== normalizedTon
+      const remarkDiffers =
+        normalizedRemark !== undefined && currentRemark !== normalizedRemark
+      if (needsCreate || tonDiffers || remarkDiffers) {
+        upsertEntries.push([
+          itemId,
+          {
+            ...(tonDiffers || (needsCreate && normalizedTon !== undefined)
+              ? { ton: normalizedTon }
+              : {}),
+            ...(remarkDiffers || (needsCreate && normalizedRemark !== undefined)
+              ? { remark: normalizedRemark }
+              : {}),
+          },
+        ])
+      }
+    }
+  }
+
+  if (removeIds.length === 0 && upsertEntries.length === 0) return false
+
+  doc.transact(() => {
+    for (const itemId of removeIds) {
+      itemsMap.delete(itemId)
+    }
+    for (const [itemId, fields] of upsertEntries) {
+      let item = itemsMap.get(itemId)
+      if (!(item instanceof Y.Map)) {
+        item = new Y.Map<unknown>()
+        itemsMap.set(itemId, item)
+      }
+      if ('ton' in fields) {
+        if (fields.ton === null || fields.ton === undefined) {
+          item.delete('ton')
+        } else {
+          item.set('ton', fields.ton)
+        }
+      }
+      if ('remark' in fields) {
+        if (fields.remark === null || fields.remark === undefined) {
+          item.delete('remark')
+        } else {
+          item.set('remark', fields.remark)
+        }
+      }
+    }
+  }, origin)
+  return true
 }

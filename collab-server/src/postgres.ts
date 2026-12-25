@@ -18,7 +18,7 @@ export interface Queryable {
 }
 
 export interface ClientLike extends Queryable {
-  release?: () => void
+  release?: (err?: Error | boolean) => void
 }
 
 export interface PoolLike extends Queryable {
@@ -26,10 +26,22 @@ export interface PoolLike extends Queryable {
   end(): Promise<void>
 }
 
+/** 单条 SQL 语句超时（毫秒）：防止慢查询或锁等待把连接池耗尽。 */
+export const DEFAULT_STATEMENT_TIMEOUT_MS = 10_000
+
+/** 事务内空闲超时（毫秒）：防止异常悬挂事务长期占锁。 */
+export const DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT_MS = 30_000
+
+export interface CreatePoolOptions {
+  statementTimeoutMs?: number
+  idleInTransactionSessionTimeoutMs?: number
+}
+
 export function createPool(
   databaseUrl: string,
   logger: Logger,
   maxConnections = 10,
+  options: CreatePoolOptions = {},
 ): Pool {
   const pool = new Pool({
     connectionString: databaseUrl,
@@ -37,6 +49,11 @@ export function createPool(
     // 边车不是高 QPS 服务：连接空闲 30s 回收足够，避免占着 leo 库的连接数。
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
+    statement_timeout:
+      options.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS,
+    idle_in_transaction_session_timeout:
+      options.idleInTransactionSessionTimeoutMs ??
+      DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT_MS,
   })
   pool.on('error', (error) => {
     // 空闲连接被服务端断开时 Pool 会抛 error，不接住会让进程退出。
@@ -51,6 +68,7 @@ export async function withTransaction<T>(
   run: (client: ClientLike) => Promise<T>,
 ): Promise<T> {
   const client = await pool.connect()
+  let releaseError: Error | boolean | undefined
   try {
     await client.query('BEGIN')
     const result = await run(client)
@@ -59,11 +77,17 @@ export async function withTransaction<T>(
   } catch (error) {
     try {
       await client.query('ROLLBACK')
-    } catch {
-      // ROLLBACK 失败只是让连接进入未知状态，交给 release 回收；这里不再覆盖原始错误。
+    } catch (rollbackError) {
+      // ROLLBACK 失败意味着连接已处于未知/中断状态：必须把错误传给 release 销毁连接，
+      // 避免将已毒化连接归还给连接池；同时仍抛出原始错误。
+      releaseError = rollbackError instanceof Error ? rollbackError : true
     }
     throw error
   } finally {
-    client.release?.()
+    if (releaseError !== undefined) {
+      client.release?.(releaseError)
+    } else {
+      client.release?.()
+    }
   }
 }

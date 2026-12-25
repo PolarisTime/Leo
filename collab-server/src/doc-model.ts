@@ -13,6 +13,7 @@
  */
 
 import * as Y from 'yjs'
+import { SERVER_SYNC_ORIGIN } from './materializer-support.js'
 
 export const META_FIELD = 'meta'
 export const CELLS_FIELD = 'cells'
@@ -276,15 +277,12 @@ export function normalizeCellValue(value: unknown): CellValue {
 /**
  * 该格是否需要存在于 SQL 中。
  *
- * <p>价格为空且状态正常、没有备注 = 「清空」：物化时删除对应 `mk_supplier_price_item` 行，
- * 与设计文档 §6.2 的 `deleteClearedItems` 一致。</p>
+ * <p>与 Java 侧 `SupplierPriceService.saveItems` 单一口径对齐：`price === null` 表示不报价
+ * （与 0 元严格区分），不允许仅凭 `OUT_OF_STOCK` 状态或备注落库成 `price = NULL` 的幽灵行；
+ * 价格清空即在物化时删除对应 `mk_supplier_price_item` 行，与设计文档 §6.2 的 `deleteClearedItems` 一致。</p>
  */
 export function isMeaningfulCell(cell: CellValue): boolean {
-  return (
-    cell.price !== null ||
-    cell.status !== DEFAULT_PRICE_STATUS ||
-    cell.remark.length > 0
-  )
+  return cell.price !== null
 }
 
 export function cellValuesEqual(left: CellValue, right: CellValue): boolean {
@@ -399,4 +397,29 @@ export function clampColumnText(value: string): string {
   return trimmed.length > MAX_TEXT_LENGTH
     ? trimmed.slice(0, MAX_TEXT_LENGTH)
     : trimmed
+}
+
+/**
+ * 将最新数据库版本号写回 Y.Doc 的 `meta.version`（默认使用服务端 origin）。
+ *
+ * <p>版本号未变化或非法时不开启 Yjs 事务，避免无意义广播。</p>
+ */
+export function writeDocVersion(
+  doc: Y.Doc,
+  version: string | number,
+  origin: unknown = SERVER_SYNC_ORIGIN,
+): boolean {
+  const numeric =
+    typeof version === 'number'
+      ? version
+      : typeof version === 'string' && /^\d+$/.test(version.trim())
+        ? Number(version.trim())
+        : Number.NaN
+  if (!Number.isFinite(numeric)) return false
+  const metaMap = doc.getMap<unknown>(META_FIELD)
+  if (metaMap.get('version') === numeric) return false
+  doc.transact(() => {
+    metaMap.set('version', numeric)
+  }, origin)
+  return true
 }

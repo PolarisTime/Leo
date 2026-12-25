@@ -116,6 +116,29 @@ export function buildInitialQuoteDocState(
   return state
 }
 
+/**
+ * 合并全量快照与按 `id ASC` 排好序的增量 update（崩溃恢复与装载共用单一实现）。
+ *
+ * <p>Yjs 合并天然幂等：即使某条增量已包含在快照里，合并结果也不会重复应用；
+ * 若崩溃发生在首次快照落盘前（仅增量表有行），也能仅凭增量重建文档状态。</p>
+ */
+export function mergeDocState(
+  snapshot: Uint8Array | null,
+  updates: readonly Uint8Array[],
+): Uint8Array | null {
+  const nonEmptyUpdates = updates.filter((update) => update.byteLength > 0)
+  const hasSnapshot = snapshot !== null && snapshot.byteLength > 0
+  if (!hasSnapshot && nonEmptyUpdates.length === 0) return null
+  if (hasSnapshot && nonEmptyUpdates.length === 0) {
+    return new Uint8Array(snapshot)
+  }
+  const parts = hasSnapshot
+    ? [new Uint8Array(snapshot), ...nonEmptyUpdates]
+    : nonEmptyUpdates.map((update) => new Uint8Array(update))
+  if (parts.length === 1) return parts[0]
+  return Y.mergeUpdates(parts)
+}
+
 export class CollabPersistence {
   private readonly store: CollabDocStore
   private readonly logger: Logger

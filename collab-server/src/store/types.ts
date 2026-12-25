@@ -157,6 +157,10 @@ export interface QuoteMaterializeResult {
   version: string
   /** 实际更新到的明细行数。 */
   updated: number
+  /** 因单据 `spec_quantity_locked` 或行 `locked` 被跳过 `ton` 写入的行 ID 列表（仅在有跳过时出现）。 */
+  skippedLockedTonItemIds?: string[]
+  /** 实际生效于 SQL 的行值（仅在有锁定跳过时出现，供物化器保持基线与 Y.Doc 一致）。 */
+  appliedRecords?: Map<string, QuoteSheetItemRecord>
 }
 
 /** 报价单物化写 SQL 的唯一入口。 */

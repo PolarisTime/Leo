@@ -18,8 +18,13 @@
 
 import type * as Y from 'yjs'
 import type { Logger } from './logger.js'
-import { nextRetryDelayMs, SYSTEM_ACTOR_ID } from './materializer-support.js'
 import {
+  nextRetryDelayMs,
+  SERVER_SYNC_ORIGIN,
+  SYSTEM_ACTOR_ID,
+} from './materializer-support.js'
+import {
+  applyQuoteSheetDocPatch,
   type QuoteSheetItemRecord,
   type QuoteSheetItemValue,
   quoteItemRecordsEqual,
@@ -41,6 +46,13 @@ export interface QuoteMaterializedEvent {
   lagMs: number
 }
 
+export interface QuoteLockedTonRejectedEvent {
+  room: string
+  sheetId: string
+  /** itemId → SQL 中受锁保护的真实 ton 值（供写回 Y.Doc）。 */
+  revertedTons: ReadonlyMap<string, number | null>
+}
+
 export interface QuoteMaterializerOptions {
   store: QuoteMaterializeStore
   logger: Logger
@@ -50,8 +62,12 @@ export interface QuoteMaterializerOptions {
   maxDebounceMs?: number
   retryBaseMs?: number
   retryMaxMs?: number
-  /** 物化成功后的钩子（预留：Redis 广播/指标）。 */
+  /** 物化成功后的钩子（同步 DB 版本号回 Y.Doc / Redis 广播 / 指标）。 */
   onMaterialized?: (event: QuoteMaterializedEvent) => void | Promise<void>
+  /** 遇到单据/行锁定跳过 ton 写入后的钩子（把权威 ton 回写进 Y.Doc）。 */
+  onLockedTonRejected?: (
+    event: QuoteLockedTonRejectedEvent,
+  ) => void | Promise<void>
   /** 注入定时器（测试用）。 */
   timers?: Pick<typeof globalThis, 'setTimeout' | 'clearTimeout'>
   now?: () => number
@@ -121,6 +137,9 @@ export class QuoteMaterializer {
   private readonly onMaterialized?: (
     event: QuoteMaterializedEvent,
   ) => void | Promise<void>
+  private readonly onLockedTonRejected?: (
+    event: QuoteLockedTonRejectedEvent,
+  ) => void | Promise<void>
   private readonly timers: Pick<
     typeof globalThis,
     'setTimeout' | 'clearTimeout'
@@ -139,6 +158,7 @@ export class QuoteMaterializer {
     this.retryBaseMs = options.retryBaseMs ?? 500
     this.retryMaxMs = options.retryMaxMs ?? 60_000
     this.onMaterialized = options.onMaterialized
+    this.onLockedTonRejected = options.onLockedTonRejected
     this.timers = options.timers ?? globalThis
     this.now = options.now ?? (() => Date.now())
     this.unknownItemReloadCooldownMs =
@@ -197,7 +217,9 @@ export class QuoteMaterializer {
    * 刷新指定房间的 SQL 物化基线（供 `collab:structure` 通知与未知行自愈共用）。
    *
    * <p>REST 新增的行会立刻进入基线，后续或已挂起的 ton/remark 改动即可正常落库；
-   * REST 删除的行会从基线与 pending 移除，避免再对其发无效 UPDATE。</p>
+   * REST 删除的行会从基线与 pending 移除，避免再对其发无效 UPDATE；
+   * REST 修改过的行值会用服务端 origin（{@link SERVER_SYNC_ORIGIN}）同步回 Y.Doc，
+   * 防止下一次编辑另一字段时用 Y.Doc 里的旧值把 REST 改动覆写回去。</p>
    */
   async reloadBaseline(
     room: string,
@@ -207,26 +229,119 @@ export class QuoteMaterializer {
     const state = this.ensureRoom(room, null)
     const sheetId = state.sheetId
     if (sheetId === null) return
+    const prevBaseline = state.baseline
+    const wasBaselineLoaded = state.baselineLoaded
     const nextBaseline = await this.store.loadQuoteMaterialized(room, sheetId)
     state.baseline = nextBaseline
     state.baselineLoaded = true
     state.lastBaselineReloadAt = this.now()
+
     // 清理已被 SQL 删除行的 pending；保留仍存在且尚待刷盘的 pending。
+    const removedIds: string[] = []
     for (const itemId of [...state.pending.keys()]) {
       if (!nextBaseline.has(itemId)) {
         state.pending.delete(itemId)
       }
     }
+    if (wasBaselineLoaded) {
+      for (const itemId of prevBaseline.keys()) {
+        if (!nextBaseline.has(itemId)) {
+          removedIds.push(itemId)
+          state.lastSeen.delete(itemId)
+          state.seenFields.delete(itemId)
+        }
+      }
+    }
+
+    if (doc) {
+      const beforeSnapshot = readQuoteSheetSnapshot(doc)
+      const upsert = new Map<
+        string,
+        { ton?: number | null; remark?: string | null }
+      >()
+
+      for (const [itemId, nextRecord] of nextBaseline) {
+        const prevRecord = prevBaseline.get(itemId)
+        const pending = state.pending.get(itemId)
+
+        if (!pending) {
+          if (wasBaselineLoaded && !prevRecord) {
+            // REST 新增行：若文档里还没有该行则把 SQL 初始值同步进 Y.Doc；
+            // 若用户已在通知到达前抢先在 Y.Doc 写入该行，保留用户输入交给后续 diff 落库。
+            if (!beforeSnapshot.items.has(itemId)) {
+              upsert.set(itemId, {
+                ton: nextRecord.ton,
+                remark: nextRecord.remark,
+              })
+            }
+          } else {
+            // 已有行且无待刷盘编辑：以 SQL 权威值回同步到 Y.Doc，避免旧值覆写 REST 改动。
+            upsert.set(itemId, {
+              ton: nextRecord.ton,
+              remark: nextRecord.remark,
+            })
+          }
+          continue
+        }
+
+        // 有待刷盘协作编辑：按字段合并，不覆盖用户未落盘改动，同时吸收 REST 改动的另一字段。
+        const patch: { ton?: number | null; remark?: string | null } = {}
+        const tonModifiedByPending =
+          prevRecord !== undefined && pending.value.ton !== prevRecord.ton
+        const remarkModifiedByPending =
+          prevRecord !== undefined && pending.value.remark !== prevRecord.remark
+
+        if (!tonModifiedByPending && nextRecord.ton !== pending.value.ton) {
+          patch.ton = nextRecord.ton
+          pending.value = { ...pending.value, ton: nextRecord.ton }
+        }
+        if (
+          !remarkModifiedByPending &&
+          nextRecord.remark !== pending.value.remark
+        ) {
+          patch.remark = nextRecord.remark
+          pending.value = { ...pending.value, remark: nextRecord.remark }
+        }
+        if ('ton' in patch || 'remark' in patch) {
+          upsert.set(itemId, patch)
+        }
+        if (quoteItemRecordsEqual(pending.value, nextRecord)) {
+          state.pending.delete(itemId)
+        }
+      }
+
+      if (upsert.size > 0 || removedIds.length > 0) {
+        applyQuoteSheetDocPatch(
+          doc,
+          { upsert, remove: removedIds },
+          SERVER_SYNC_ORIGIN,
+        )
+      }
+
+      const afterSnapshot = readQuoteSheetSnapshot(doc)
+      for (const [itemId, nextRecord] of nextBaseline) {
+        if (!state.lastSeen.has(itemId)) {
+          state.lastSeen.set(itemId, nextRecord)
+        } else if (upsert.has(itemId)) {
+          const docValue = afterSnapshot.items.get(itemId)
+          state.lastSeen.set(itemId, mergeWithBaseline(nextRecord, docValue))
+          state.seenFields.set(itemId, {
+            ton: docValue?.ton !== undefined,
+            remark: docValue?.remark !== undefined,
+          })
+        }
+      }
+
+      this.applyDocumentDiff(state, afterSnapshot, actorId, 'load')
+      if (state.pending.size > 0) this.scheduleFlush(state, this.debounceMs)
+      return
+    }
+
     // 新增行补进 lastSeen 的基线态（若此前尚未在文档里见过，避免误把 SQL 初始值当成新编辑）
     for (const [itemId, record] of nextBaseline) {
       if (!state.lastSeen.has(itemId)) {
         state.lastSeen.set(itemId, record)
       }
-    }
-    if (doc) {
-      const snapshot = readQuoteSheetSnapshot(doc)
-      this.applyDocumentDiff(state, snapshot, actorId, 'load')
-      if (state.pending.size > 0) this.scheduleFlush(state, this.debounceMs)
     }
   }
 
@@ -497,22 +612,62 @@ export class QuoteMaterializer {
         changes,
         actorId: dominantActor,
       })
+      const revertedTons = new Map<string, number | null>()
       for (const [itemId, change] of batch) {
-        state.baseline.set(itemId, change.value)
+        const applied = result.appliedRecords?.get(itemId)
+        if (applied) {
+          state.baseline.set(itemId, applied)
+        } else if (result.updated > 0) {
+          state.baseline.set(itemId, change.value)
+        }
         // await 期间同一行又被改了：保留新的 pending，下一轮再物化。
         if (state.pending.get(itemId) === change) state.pending.delete(itemId)
+        if (
+          applied &&
+          result.skippedLockedTonItemIds?.includes(itemId) &&
+          !state.pending.has(itemId)
+        ) {
+          revertedTons.set(itemId, applied.ton)
+        }
       }
       state.retryDelayMs = 0
       state.pendingSince = null
       state.lastError = null
-      state.lastVersion = result.version
+      if (result.updated > 0) {
+        state.lastVersion = result.version
+      }
       this.logger.info('报价单物化完成', {
         room: state.room,
         sheetId,
         version: result.version,
         updated: result.updated,
+        ...(revertedTons.size > 0
+          ? { skippedLockedTonItems: revertedTons.size }
+          : {}),
       })
-      if (this.onMaterialized) {
+      if (revertedTons.size > 0 && this.onLockedTonRejected) {
+        for (const [itemId, ton] of revertedTons) {
+          const seen = state.lastSeen.get(itemId)
+          if (seen) state.lastSeen.set(itemId, { ...seen, ton })
+          const fields = state.seenFields.get(itemId)
+          if (fields) {
+            state.seenFields.set(itemId, { ...fields, ton: ton !== null })
+          }
+        }
+        try {
+          await this.onLockedTonRejected({
+            room: state.room,
+            sheetId,
+            revertedTons,
+          })
+        } catch (error) {
+          this.logger.warn('报价单锁定 ton 回写文档失败（不影响落库）', {
+            room: state.room,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+      }
+      if (result.updated > 0 && this.onMaterialized) {
         try {
           await this.onMaterialized({
             room: state.room,

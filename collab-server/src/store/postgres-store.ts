@@ -22,12 +22,14 @@ import * as Y from 'yjs'
 import {
   assertNoNulByte,
   type CellValue,
+  isMeaningfulCell,
   makeCellKey,
   normalizeCellValue,
   sanitizeDbText,
   toDbCellKey,
 } from '../doc-model.js'
 import type { Logger } from '../logger.js'
+import { mergeDocState } from '../persistence.js'
 import { type PoolLike, type Queryable, withTransaction } from '../postgres.js'
 import type { QuoteSheetItemRecord } from '../quote-sheet-model.js'
 import { parseRoom } from '../room.js'
@@ -104,10 +106,13 @@ const REQUIRED_COLUMNS: ReadonlyArray<{ table: string; columns: string[] }> = [
     table: 'mk_supplier_price_list',
     columns: ['id', 'supplier_id', 'brand_name', 'effective_from', 'version'],
   },
-  { table: 'mk_quote_sheet', columns: ['id', 'version', 'deleted_flag'] },
+  {
+    table: 'mk_quote_sheet',
+    columns: ['id', 'version', 'deleted_flag', 'spec_quantity_locked'],
+  },
   {
     table: 'mk_quote_item',
-    columns: ['id', 'sheet_id', 'row_type', 'ton', 'remark'],
+    columns: ['id', 'sheet_id', 'row_type', 'ton', 'remark', 'locked'],
   },
 ]
 
@@ -213,13 +218,30 @@ export class PostgresStore
   }
 
   async loadDocState(room: string): Promise<Uint8Array | null> {
-    const result = await this.pool.query<{ state: Buffer | null }>(
+    // 先读增量表再读快照表：与 compactRoom（单事务写快照 + 删增量）并发时，
+    // 即使期间发生压缩，合并「新快照 + 旧增量」对 Yjs 仍幂等且不丢变更。
+    const updatesResult = await this.pool.query<{ update_blob: Buffer | null }>(
+      `SELECT update_blob
+         FROM mk_supplier_price_collab_update
+        WHERE room = $1
+        ORDER BY id ASC`,
+      [room],
+    )
+    const docResult = await this.pool.query<{ state: Buffer | null }>(
       'SELECT state FROM mk_supplier_price_collab_doc WHERE room = $1',
       [room],
     )
-    const state = result.rows[0]?.state
-    if (!state) return null
-    return new Uint8Array(state)
+    const snapshot = docResult.rows[0]?.state
+    const updates: Uint8Array[] = []
+    for (const row of updatesResult.rows) {
+      if (row.update_blob && row.update_blob.byteLength > 0) {
+        updates.push(new Uint8Array(row.update_blob))
+      }
+    }
+    return mergeDocState(
+      snapshot && snapshot.byteLength > 0 ? new Uint8Array(snapshot) : null,
+      updates,
+    )
   }
 
   async saveDocState(room: string, state: Uint8Array): Promise<void> {
@@ -496,48 +518,154 @@ export class PostgresStore
    *
    * <p>删除语义：Y.Doc 里删掉整个 `itemId` 不会到达这里（物化器已忽略）；格内删掉字段
    * （ton/remark）到这里就是 `null` → 写 SQL NULL。行本身的增删仍走 Java REST。</p>
+   *
+   * <p>锁语义（与 `QuoteSheetStore` / `SheetPanel` 单一口径对齐）：同事务先锁单据头与目标行，
+   * 当 `mk_quote_sheet.spec_quantity_locked` 或 `mk_quote_item.locked` 为 true 时跳过 `ton` 更新，
+   * 仍放行 `remark` 更新；全部变更均被锁跳过时不白顶 `mk_quote_sheet.version`。</p>
    */
   async applyQuoteChanges(
     request: QuoteMaterializeRequest,
   ): Promise<QuoteMaterializeResult> {
     return withTransaction(this.pool, async (client) => {
-      const versionResult = await client.query<{ version: string | number }>(
-        `UPDATE mk_quote_sheet
-            SET version = version + 1,
-                updated_at = now()
+      const sheetResult = await client.query<{
+        version: string | number
+        spec_quantity_locked: boolean
+      }>(
+        `SELECT version, spec_quantity_locked
+           FROM mk_quote_sheet
           WHERE id = $1
             AND deleted_flag = false
-          RETURNING version`,
+            FOR UPDATE`,
         [request.sheetId],
       )
-      const versionRow = versionResult.rows[0]
-      if (!versionRow) {
+      const sheetRow = sheetResult.rows[0]
+      if (!sheetRow) {
         throw new Error(
           `报价单 ${request.sheetId} 不存在，物化中止（不写任何明细行）`,
         )
       }
-      const version = String(versionRow.version)
-
-      let updated = 0
-      for (const change of request.changes) {
-        const result = await client.query(
-          `UPDATE mk_quote_item
-              SET ton = $2,
-                  remark = $3
-            WHERE id = $1
-              AND sheet_id = $4`,
-          [
-            change.itemId,
-            change.ton,
-            change.remark === null || change.remark.length === 0
-              ? null
-              : sanitizeDbText(change.remark, 255),
-            request.sheetId,
-          ],
-        )
-        updated += result.rowCount ?? 0
+      if (request.changes.length === 0) {
+        return { version: String(sheetRow.version), updated: 0 }
       }
-      return { version, updated }
+
+      const itemIds = request.changes.map((change) => change.itemId)
+      const existingResult = await client.query<{
+        id: string
+        ton: string | null
+        remark: string | null
+        locked: boolean
+      }>(
+        `SELECT id, ton, remark, locked
+           FROM mk_quote_item
+          WHERE sheet_id = $1
+            AND row_type = 'PRODUCT'
+            AND id = ANY($2::bigint[])
+          ORDER BY id ASC
+            FOR UPDATE`,
+        [request.sheetId, itemIds],
+      )
+      const existingById = new Map<
+        string,
+        { ton: number | null; remark: string | null; locked: boolean }
+      >()
+      for (const row of existingResult.rows) {
+        existingById.set(String(row.id), {
+          ton: row.ton === null ? null : Number(row.ton),
+          remark: row.remark,
+          locked: Boolean(row.locked),
+        })
+      }
+
+      const sheetLocked = Boolean(sheetRow.spec_quantity_locked)
+      const skippedLockedTonItemIds: string[] = []
+      const appliedRecords = new Map<string, QuoteSheetItemRecord>()
+      let updated = 0
+
+      for (const change of request.changes) {
+        const existing = existingById.get(change.itemId)
+        if (!existing) continue
+
+        const normalizedRemark =
+          change.remark === null || change.remark.length === 0
+            ? null
+            : sanitizeDbText(change.remark, 255)
+        const tonLocked = sheetLocked || existing.locked
+        const tonChanged = change.ton !== existing.ton
+        const remarkChanged = normalizedRemark !== existing.remark
+
+        if (tonLocked && tonChanged) {
+          skippedLockedTonItemIds.push(change.itemId)
+          this.logger.warn('报价单或明细行已锁定，跳过 ton 物化写入', {
+            room: request.room,
+            sheetId: request.sheetId,
+            itemId: change.itemId,
+            specQuantityLocked: sheetLocked,
+            itemLocked: existing.locked,
+          })
+        }
+
+        const effectiveTon = tonLocked ? existing.ton : change.ton
+        appliedRecords.set(change.itemId, {
+          ton: effectiveTon,
+          remark: normalizedRemark,
+        })
+
+        const writeTon = !tonLocked && tonChanged
+        const writeRemark = remarkChanged
+        if (!writeTon && !writeRemark) {
+          continue
+        }
+
+        if (tonLocked) {
+          // 锁定时绝不触碰 ton 列，仅放行 remark 更新。
+          const result = await client.query(
+            `UPDATE mk_quote_item
+                SET remark = $2
+              WHERE id = $1
+                AND sheet_id = $3
+                AND row_type = 'PRODUCT'
+              RETURNING id`,
+            [change.itemId, normalizedRemark, request.sheetId],
+          )
+          updated += result.rowCount ?? 0
+        } else {
+          const result = await client.query(
+            `UPDATE mk_quote_item
+                SET ton = $2,
+                    remark = $3
+              WHERE id = $1
+                AND sheet_id = $4
+                AND row_type = 'PRODUCT'
+                AND locked = false
+              RETURNING id`,
+            [change.itemId, change.ton, normalizedRemark, request.sheetId],
+          )
+          updated += result.rowCount ?? 0
+        }
+      }
+
+      let version = String(sheetRow.version)
+      if (updated > 0) {
+        const versionResult = await client.query<{ version: string | number }>(
+          `UPDATE mk_quote_sheet
+              SET version = version + 1,
+                  updated_at = now()
+            WHERE id = $1
+              AND deleted_flag = false
+            RETURNING version`,
+          [request.sheetId],
+        )
+        const bumped = versionResult.rows[0]
+        if (bumped) version = String(bumped.version)
+      }
+
+      return {
+        version,
+        updated,
+        ...(skippedLockedTonItemIds.length > 0
+          ? { skippedLockedTonItemIds, appliedRecords }
+          : {}),
+      }
     })
   }
 
@@ -573,14 +701,45 @@ export class PostgresStore
 
   async applyChanges(request: MaterializeRequest): Promise<MaterializeResult> {
     return withTransaction(this.pool, async (client) => {
+      const normalizedChanges = request.changes.map((change) => ({
+        ...change,
+        // 与 SupplierPriceService.saveItems 单一口径对齐：price === null 不可落成幽灵行。
+        next:
+          change.next !== null && isMeaningfulCell(change.next)
+            ? change.next
+            : null,
+      }))
+      const hasActionableChange =
+        request.quotedOn !== null ||
+        normalizedChanges.some(
+          (change) => change.next !== null || change.existedBefore,
+        )
+      if (!hasActionableChange) {
+        const versionResult = await client.query<{ version: string | number }>(
+          'SELECT version FROM mk_supplier_price_list WHERE id = $1',
+          [request.listId],
+        )
+        const row = versionResult.rows[0]
+        if (!row) {
+          throw new Error(
+            `价格表 ${request.listId} 不存在，物化中止（不写任何条目）`,
+          )
+        }
+        return {
+          version: String(row.version),
+          upserted: 0,
+          deleted: 0,
+          audited: 0,
+        }
+      }
+
       const version = await this.bumpListVersion(client, request)
       let upserted = 0
       let deleted = 0
       let audited = 0
 
-      for (const change of request.changes) {
-        const meaningful = change.next !== null
-        if (meaningful) {
+      for (const change of normalizedChanges) {
+        if (change.next !== null) {
           const sortOrder = change.existedBefore
             ? null
             : await this.nextSortOrder(client, request.listId)
