@@ -1,7 +1,7 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.itextpdf.kernel.pdf.PdfDocument;
 import com.itextpdf.kernel.pdf.PdfReader;
 import com.itextpdf.kernel.pdf.canvas.parser.PdfTextExtractor;
@@ -31,17 +31,17 @@ class FreightStatementPdfTemplateRenderTest {
         }
 
         JsonNode staticElements = root.path("static");
-        assertThat(staticElements.get(0).path("type").asText()).isEqualTo("rect");
-        assertThat(staticElements.get(0).path("fillColor").asText()).isEqualTo("#173f46");
-        assertThat(staticElements.get(1).path("text").asText()).isEqualTo("物流对账单");
-        assertThat(staticElements.get(1).path("color").asText()).isEqualTo("#ffffff");
+        assertThat(staticElements.get(0).path("type").asString()).isEqualTo("rect");
+        assertThat(staticElements.get(0).path("fillColor").asString()).isEqualTo("#173f46");
+        assertThat(staticElements.get(1).path("text").asString()).isEqualTo("物流对账单");
+        assertThat(staticElements.get(1).path("color").asString()).isEqualTo("#ffffff");
         assertThat(root.path("fields").path("billNo").path("width").asDouble())
                 .as("长单号必须在标题带内完整显示")
                 .isGreaterThanOrEqualTo(110D);
 
         JsonNode table = root.path("table");
-        assertThat(table.path("headerFillColor").asText()).isEqualTo("#e8f1f2");
-        assertThat(table.path("borderColor").asText()).isEqualTo("#c9d8da");
+        assertThat(table.path("headerFillColor").asString()).isEqualTo("#e8f1f2");
+        assertThat(table.path("borderColor").asString()).isEqualTo("#c9d8da");
         assertThat(table.path("lineWidth").asDouble()).isLessThan(1D);
         assertThat(root.path("summary").path("border").asBoolean()).isTrue();
     }
@@ -60,7 +60,7 @@ class FreightStatementPdfTemplateRenderTest {
         JsonNode sourceHeader = root.path("table").path("groupHeader").path("source");
         JsonNode lines = sourceHeader.path("lines");
         assertThat(lines).hasSize(1);
-        assertThat(lines.get(0).asText())
+        assertThat(lines.get(0).asString())
                 .contains("单据日期")
                 .contains("车号")
                 .contains("数量")
@@ -72,22 +72,22 @@ class FreightStatementPdfTemplateRenderTest {
                 .as("单行组头高度必须压到一行字号可容纳的范围")
                 .isLessThanOrEqualTo(24D);
         assertThat(sourceHeader.path("lineAligns")).hasSize(1);
-        assertThat(sourceHeader.path("lineAligns").get(0).asText()).isEqualTo("left");
+        assertThat(sourceHeader.path("lineAligns").get(0).asString()).isEqualTo("left");
 
         JsonNode projectHeader = root.path("table").path("groupHeader").path("project");
-        assertThat(projectHeader.path("lines").get(0).asText())
+        assertThat(projectHeader.path("lines").get(0).asString())
                 .as("单号上提到客户 / 项目行，明细行不再重复打印同一张物流单号")
                 .contains("客户")
                 .contains("单号")
                 .contains("${sourceNo}");
-        assertThat(projectHeader.path("lines").get(1).asText()).contains("项目");
-        assertThat(projectHeader.path("defaults").path("sourceNo").asText()).isEqualTo("-");
+        assertThat(projectHeader.path("lines").get(1).asString()).contains("项目");
+        assertThat(projectHeader.path("defaults").path("sourceNo").asString()).isEqualTo("-");
 
         // 数量/件重/重量三列右对齐，与详情只读表一致；文本列保持居中；单号列已移除且列宽合计仍等于表宽。
         Map<String, String> alignByKey = new LinkedHashMap<>();
         int columnWidthSum = 0;
         for (JsonNode column : root.path("table").path("columns")) {
-            alignByKey.put(column.path("key").asText(), column.path("align").asText("center"));
+            alignByKey.put(column.path("key").asString(), column.path("align").asString("center"));
             columnWidthSum += column.path("width").asInt();
         }
         assertThat(alignByKey)

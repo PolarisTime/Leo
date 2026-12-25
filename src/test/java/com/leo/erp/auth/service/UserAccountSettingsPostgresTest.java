@@ -2,8 +2,8 @@ package com.leo.erp.auth.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.auth.repository.UserAccountRepository;
 import com.leo.erp.auth.web.dto.UserListColumnSettingsPayload;
 import com.leo.erp.auth.web.dto.UserSettingsPayload;
@@ -15,8 +15,8 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -68,12 +68,12 @@ class UserAccountSettingsPostgresTest {
         assertThat(persisted.get("version").asInt()).isEqualTo(UserSettingsPayload.CURRENT_VERSION);
         assertThat(persisted.get("sections").get("ui").get("value").get("fontSize").asInt())
                 .isEqualTo(14);
-        assertThat(persisted.get("sections").get("ui").get("clientUpdatedAt").asText())
+        assertThat(persisted.get("sections").get("ui").get("clientUpdatedAt").asString())
                 .isEqualTo("2026-11-14T07:05:00Z");
-        assertThat(persisted.get("sections").get("ui").get("serverUpdatedAt").asText()).isNotBlank();
+        assertThat(persisted.get("sections").get("ui").get("serverUpdatedAt").asString()).isNotBlank();
 
         UserSettingsPayload reloaded = service.getSettings(USER_ID);
-        assertThat(reloaded.sections().get("ui").value().get("themeMode").asText())
+        assertThat(reloaded.sections().get("ui").value().get("themeMode").asString())
                 .isEqualTo("system");
         assertThat(reloaded.sections().get("ui").clientUpdatedAt())
                 .isEqualTo("2026-11-14T07:05:00Z");

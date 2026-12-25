@@ -1,6 +1,6 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.leo.erp.common.support.DateTimeFormatSupport;
 import org.springframework.stereotype.Component;
 
@@ -215,7 +215,7 @@ class PrintRecordLayoutPreparer {
     }
 
     private void putValues(Map<String, String> data, JsonNode values) {
-        runtimeProperties.childFields(values).forEach((key, value) -> data.put(key, value.asText("")));
+        runtimeProperties.childFields(values).forEach((key, value) -> data.put(key, value.asString("")));
     }
 
     private void putDateParts(Map<String, String> data, String rawDate) {

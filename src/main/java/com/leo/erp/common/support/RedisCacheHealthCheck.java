@@ -1,6 +1,6 @@
 package com.leo.erp.common.support;
 
-import com.fasterxml.jackson.core.type.TypeReference;
+import tools.jackson.core.type.TypeReference;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 

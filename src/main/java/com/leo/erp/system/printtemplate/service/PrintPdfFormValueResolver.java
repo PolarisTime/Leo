@@ -1,7 +1,7 @@
 package com.leo.erp.system.printtemplate.service;
 
 import com.leo.erp.system.printtemplate.support.PrintPlaceholders;
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.leo.erp.common.support.PrecisionConstants;
 import org.springframework.stereotype.Service;
 
@@ -89,14 +89,14 @@ public class PrintPdfFormValueResolver {
     private String resolveValue(Map<String, String> data, JsonNode source, String fallbackKey) {
         if (source.isArray()) {
             for (JsonNode key : source) {
-                String value = data.get(key.asText(""));
+                String value = data.get(key.asString(""));
                 if (value != null && !value.isBlank()) {
                     return value;
                 }
             }
             return "";
         }
-        String key = source.isTextual() ? source.asText() : fallbackKey;
+        String key = source.isString() ? source.asString() : fallbackKey;
         return data.getOrDefault(key, "");
     }
 
@@ -203,7 +203,7 @@ public class PrintPdfFormValueResolver {
             return fallback;
         }
         JsonNode child = node.path(field);
-        return child.isMissingNode() || child.isNull() ? fallback : child.asText(fallback);
+        return child.isMissingNode() || child.isNull() ? fallback : child.asString(fallback);
     }
 
     private record Totals(BigDecimal quantity, BigDecimal weight) {

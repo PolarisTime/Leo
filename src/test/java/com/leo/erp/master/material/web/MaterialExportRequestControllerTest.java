@@ -1,6 +1,6 @@
 package com.leo.erp.master.material.web;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.leo.erp.common.api.ApiProblemFactory;
 import com.leo.erp.common.error.ErrorCode;
 import com.leo.erp.common.exception.GlobalExceptionHandler;
@@ -27,8 +27,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.ByteArrayHttpMessageConverter;
 import org.springframework.http.converter.ResourceHttpMessageConverter;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -68,7 +67,7 @@ class MaterialExportRequestControllerTest {
     private MaterialDocumentService materialDocumentService;
 
     private MaterialExportArtifactService artifactService;
-    private ObjectMapper objectMapper;
+    private JsonMapper objectMapper;
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -86,7 +85,7 @@ class MaterialExportRequestControllerTest {
                 .setCustomArgumentResolvers(
                         new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
                 .setMessageConverters(
-                        new MappingJackson2HttpMessageConverter(objectMapper),
+                        new JacksonJsonHttpMessageConverter(objectMapper.rebuild()),
                         new ResourceHttpMessageConverter(),
                         new ByteArrayHttpMessageConverter())
                 .build();
@@ -97,12 +96,8 @@ class MaterialExportRequestControllerTest {
         SecurityContextHolder.clearContext();
     }
 
-    private ObjectMapper jsonObjectMapper() {
-        Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-        new com.leo.erp.common.config.JacksonConfig("Asia/Shanghai")
-                .jackson2ObjectMapperBuilderCustomizer()
-                .customize(builder);
-        return builder.build();
+    private JsonMapper jsonObjectMapper() {
+        return new com.leo.erp.common.config.JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     @Test
@@ -122,7 +117,7 @@ class MaterialExportRequestControllerTest {
                 .andExpect(jsonPath("$.contentPath").value(containsString("/content")))
                 .andReturn();
 
-        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asText();
+        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asString();
         assertThat(result.getResponse().getHeader(HttpHeaders.LOCATION))
                 .contains("/v2.0/material-export-requests/")
                 .endsWith("/" + id);
@@ -153,7 +148,7 @@ class MaterialExportRequestControllerTest {
                 .andExpect(jsonPath("$.fileName").value("materials.csv"))
                 .andExpect(jsonPath("$.contentType").value(CSV_CONTENT_TYPE))
                 .andReturn();
-        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asText();
+        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asString();
 
         mockMvc.perform(get(COLLECTION + "/" + id + "/content"))
                 .andExpect(status().isOk())
@@ -195,6 +190,6 @@ class MaterialExportRequestControllerTest {
                         .content(body))
                 .andExpect(status().isCreated())
                 .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asText();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asString();
     }
 }

@@ -9,10 +9,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leo.erp.auth.domain.entity.UserAccount;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.auth.repository.UserAccountRepository;
 import com.leo.erp.auth.web.dto.UserListColumnSettingsPayload;
 import com.leo.erp.auth.web.dto.UserSettingsPayload;
@@ -132,7 +132,7 @@ class UserAccountSettingsServiceTest {
 
         JsonNode persisted = persistedJson();
         assertThat(persisted.get("version").asInt()).isEqualTo(2);
-        assertThat(persisted.get("sections").get("ui").get("clientUpdatedAt").asText())
+        assertThat(persisted.get("sections").get("ui").get("clientUpdatedAt").asString())
                 .isEqualTo("2026-11-14T07:05:00Z");
     }
 
@@ -219,15 +219,15 @@ class UserAccountSettingsServiceTest {
 
         JsonNode tabs = payload.sections().get("supplierQuote").value().get("materialTabs");
         // 服务端独有的 222→盘螺 保留；222→直条 来自客户端；111 下客户端覆盖 直条、新增 盘螺。
-        assertThat(tabs.get("222").get("盘螺").asText()).isEqualTo("HRB400");
-        assertThat(tabs.get("222").get("直条").asText()).isEqualTo("HRB335");
-        assertThat(tabs.get("111").get("直条").asText()).isEqualTo("HRB500");
-        assertThat(tabs.get("111").get("盘螺").asText()).isEqualTo("HRB400");
+        assertThat(tabs.get("222").get("盘螺").asString()).isEqualTo("HRB400");
+        assertThat(tabs.get("222").get("直条").asString()).isEqualTo("HRB335");
+        assertThat(tabs.get("111").get("直条").asString()).isEqualTo("HRB500");
+        assertThat(tabs.get("111").get("盘螺").asString()).isEqualTo("HRB400");
         // 非 materialTabs 字段仍按 LWW 整体覆盖。
-        assertThat(payload.sections().get("supplierQuote").value().get("activeSupplierId").asText())
+        assertThat(payload.sections().get("supplierQuote").value().get("activeSupplierId").asString())
                 .isEqualTo("222");
         assertThat(persistedJson().get("sections").get("supplierQuote").get("value")
-                .get("materialTabs").get("222").get("盘螺").asText()).isEqualTo("HRB400");
+                .get("materialTabs").get("222").get("盘螺").asString()).isEqualTo("HRB400");
     }
 
     @Test
@@ -411,7 +411,7 @@ class UserAccountSettingsServiceTest {
         assertThat(persisted.get("sections").get("ui").get("value").get("fontSize").asInt())
                 .isEqualTo(14);
         assertThat(persisted.get("pages").has("projects")).isTrue();
-        assertThat(persisted.get("pages").get("projects").get("orderedKeys").get(0).asText())
+        assertThat(persisted.get("pages").get("projects").get("orderedKeys").get(0).asString())
                 .isEqualTo("name");
     }
 
@@ -542,7 +542,7 @@ class UserAccountSettingsServiceTest {
     private JsonNode json(String raw) {
         try {
             return objectMapper.readTree(raw);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("测试数据不是合法 JSON", ex);
         }
     }

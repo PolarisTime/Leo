@@ -8,7 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.leo.erp.common.api.ApiProblemFactory;
 import com.leo.erp.common.config.JacksonConfig;
 import com.leo.erp.common.exception.GlobalExceptionHandler;
@@ -24,8 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -50,16 +49,12 @@ class SupplierPriceListControllerTest {
 
     @BeforeEach
     void setUp() {
-        Jackson2ObjectMapperBuilder builder = new Jackson2ObjectMapperBuilder();
-        new JacksonConfig("Asia/Shanghai")
-                .jackson2ObjectMapperBuilderCustomizer()
-                .customize(builder);
-        ObjectMapper objectMapper = builder.build();
+        JsonMapper objectMapper = new JacksonConfig("Asia/Shanghai").createJsonMapper();
         ApiProblemFactory problemFactory = new ApiProblemFactory("Asia/Shanghai");
         SupplierPriceListController controller = new SupplierPriceListController(service);
         mockMvc = MockMvcBuilders
                 .standaloneSetup(controller)
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
+                .setMessageConverters(new JacksonJsonHttpMessageConverter(objectMapper.rebuild()))
                 .setControllerAdvice(new GlobalExceptionHandler(problemFactory))
                 .build();
     }

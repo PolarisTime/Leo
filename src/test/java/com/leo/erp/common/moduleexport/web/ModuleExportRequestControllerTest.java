@@ -1,6 +1,6 @@
 package com.leo.erp.common.moduleexport.web;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.leo.erp.common.api.ApiProblemFactory;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
@@ -29,8 +29,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
@@ -75,7 +74,7 @@ class ModuleExportRequestControllerTest {
 
     private ExportArtifactStore artifactStore;
     private ModuleExportArtifactService artifactService;
-    private ObjectMapper objectMapper;
+    private JsonMapper objectMapper;
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -93,7 +92,7 @@ class ModuleExportRequestControllerTest {
                 .setCustomArgumentResolvers(
                         new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
                 .setMessageConverters(
-                        new MappingJackson2HttpMessageConverter(objectMapper),
+                        new JacksonJsonHttpMessageConverter(objectMapper.rebuild()),
                         new org.springframework.http.converter.ResourceHttpMessageConverter(),
                         new org.springframework.http.converter.ByteArrayHttpMessageConverter())
                 .build();
@@ -104,12 +103,8 @@ class ModuleExportRequestControllerTest {
         SecurityContextHolder.clearContext();
     }
 
-    private ObjectMapper jsonObjectMapper() {
-        Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-        new com.leo.erp.common.config.JacksonConfig("Asia/Shanghai")
-                .jackson2ObjectMapperBuilderCustomizer()
-                .customize(builder);
-        return builder.build();
+    private JsonMapper jsonObjectMapper() {
+        return new com.leo.erp.common.config.JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     private byte[] stubExport() {
@@ -126,7 +121,7 @@ class ModuleExportRequestControllerTest {
                         .content("{\"moduleKey\":\"sales-order\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
-        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asText();
+        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asString();
         assertThat(id).matches("\\d+");
         assertThat(result.getResponse().getContentAsByteArray()).isNotEmpty();
         assertThat(expectedContent).isNotEmpty();
@@ -151,7 +146,7 @@ class ModuleExportRequestControllerTest {
                 .andReturn();
 
         String location = result.getResponse().getHeader(HttpHeaders.LOCATION);
-        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asText();
+        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asString();
         assertThat(location).isNotNull();
         assertThat(location).contains("/v2.0/module-export-requests/");
         assertThat(location).endsWith("/" + id);

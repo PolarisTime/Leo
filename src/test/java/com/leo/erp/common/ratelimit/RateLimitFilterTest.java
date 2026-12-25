@@ -1,6 +1,5 @@
 package com.leo.erp.common.ratelimit;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leo.erp.common.api.ApiErrorResponseWriter;
 import com.leo.erp.common.api.ApiProblemFactory;
 import com.leo.erp.common.support.ClientIpResolver;
@@ -15,13 +14,15 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.json.ProblemDetailJacksonMixin;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -72,7 +73,9 @@ class RateLimitFilterTest {
                 properties,
                 store,
                 new ApiErrorResponseWriter(
-                        Jackson2ObjectMapperBuilder.json().build(),
+                        JsonMapper.builder()
+                                .addMixIn(ProblemDetail.class, ProblemDetailJacksonMixin.class)
+                                .build(),
                         new ApiProblemFactory("Asia/Shanghai")),
                 new ClientIpResolver(""),
                 Clock.fixed(FIXED_INSTANT, ZoneOffset.UTC)

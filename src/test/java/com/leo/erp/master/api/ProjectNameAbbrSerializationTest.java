@@ -1,6 +1,6 @@
 package com.leo.erp.master.api;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.config.JacksonConfig;
 import com.leo.erp.sales.order.web.dto.SalesOrderResponse;
 import com.leo.erp.sales.outbound.web.dto.SalesOutboundResponse;
@@ -8,8 +8,6 @@ import com.leo.erp.sales.returns.web.dto.SalesReturnResponse;
 import com.leo.erp.statement.customer.web.dto.CustomerStatementResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -29,11 +27,7 @@ class ProjectNameAbbrSerializationTest {
 
     @BeforeEach
     void setUp() {
-        Jackson2ObjectMapperBuilder builder = new Jackson2ObjectMapperBuilder();
-        Jackson2ObjectMapperBuilderCustomizer customizer =
-                new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer();
-        customizer.customize(builder);
-        mapper = builder.build();
+        mapper = new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     @Test

@@ -1,11 +1,11 @@
 package com.leo.erp.auth.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.NullNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.NullNode;
+import tools.jackson.databind.node.ObjectNode;
 import com.leo.erp.auth.domain.entity.UserAccount;
 import com.leo.erp.auth.repository.UserAccountRepository;
 import com.leo.erp.auth.web.dto.UserListColumnSettingsPayload;
@@ -235,7 +235,7 @@ public class UserAccountSettingsService {
         JsonNode root;
         try {
             root = objectMapper.readTree(raw);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             log.warn("解析用户偏好配置失败，按空配置处理, userId={}", account.getId(), ex);
             return new StoredSettings(emptyRoot, Map.of(), Map.of());
         }
@@ -255,7 +255,7 @@ public class UserAccountSettingsService {
             return Map.of();
         }
         Map<String, StoredSection> sections = new LinkedHashMap<>();
-        sectionsNode.fields().forEachRemaining(entry -> {
+        sectionsNode.properties().forEach(entry -> {
             String sectionKey = normalizeKey(entry.getKey());
             JsonNode node = entry.getValue();
             if (sectionKey == null || sectionKey.length() > MAX_SECTION_KEY_LENGTH
@@ -279,7 +279,7 @@ public class UserAccountSettingsService {
         try {
             Map<String, UserListColumnSettingsPayload> raw = objectMapper.convertValue(pagesNode, PAGES_TYPE);
             return normalizePages(raw);
-        } catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException | JacksonException ex) {
             log.warn("用户列表页设置结构非法，按空配置处理, userId={}", userId, ex);
             return Map.of();
         }
@@ -311,7 +311,7 @@ public class UserAccountSettingsService {
 
         try {
             return objectMapper.writeValueAsString(root);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("序列化用户设置失败", ex);
         }
     }
@@ -366,7 +366,7 @@ public class UserAccountSettingsService {
      * 供应商条目。</p>
      */
     private void deepMerge(ObjectNode target, ObjectNode overlay) {
-        overlay.fields().forEachRemaining(field -> {
+        overlay.properties().forEach(field -> {
             JsonNode targetChild = target.get(field.getKey());
             JsonNode overlayChild = field.getValue();
             if (targetChild != null && targetChild.isObject() && overlayChild.isObject()) {
@@ -461,7 +461,7 @@ public class UserAccountSettingsService {
         }
         try {
             return objectMapper.writeValueAsBytes(value).length;
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("序列化设置分片失败", ex);
         }
     }
@@ -551,7 +551,7 @@ public class UserAccountSettingsService {
         if (node == null || node.isNull()) {
             return null;
         }
-        String text = node.asText();
-        return text == null || text.isBlank() ? null : text;
+        String text = node.asString("");
+        return text.isBlank() ? null : text;
     }
 }

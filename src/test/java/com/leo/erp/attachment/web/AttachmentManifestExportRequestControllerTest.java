@@ -1,6 +1,6 @@
 package com.leo.erp.attachment.web;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.leo.erp.attachment.api.AttachmentManifestArchive;
 import com.leo.erp.attachment.api.AttachmentManifestExporter;
 import com.leo.erp.attachment.service.AttachmentManifestExportArtifactService;
@@ -26,8 +26,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.converter.ByteArrayHttpMessageConverter;
 import org.springframework.http.converter.ResourceHttpMessageConverter;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -64,7 +63,7 @@ class AttachmentManifestExportRequestControllerTest {
     private AttachmentManifestExporter attachmentManifestExporter;
 
     private AttachmentManifestExportArtifactService artifactService;
-    private ObjectMapper objectMapper;
+    private JsonMapper objectMapper;
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -82,7 +81,7 @@ class AttachmentManifestExportRequestControllerTest {
                 .setCustomArgumentResolvers(
                         new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
                 .setMessageConverters(
-                        new MappingJackson2HttpMessageConverter(objectMapper),
+                        new JacksonJsonHttpMessageConverter(objectMapper.rebuild()),
                         new ResourceHttpMessageConverter(),
                         new ByteArrayHttpMessageConverter())
                 .build();
@@ -93,12 +92,8 @@ class AttachmentManifestExportRequestControllerTest {
         SecurityContextHolder.clearContext();
     }
 
-    private ObjectMapper jsonObjectMapper() {
-        Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-        new com.leo.erp.common.config.JacksonConfig("Asia/Shanghai")
-                .jackson2ObjectMapperBuilderCustomizer()
-                .customize(builder);
-        return builder.build();
+    private JsonMapper jsonObjectMapper() {
+        return new com.leo.erp.common.config.JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     private byte[] stubArchive() {
@@ -119,7 +114,7 @@ class AttachmentManifestExportRequestControllerTest {
         MvcResult result = mockMvc.perform(post(COLLECTION))
                 .andExpect(status().isCreated())
                 .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asText();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asString();
     }
 
     @Test
@@ -135,7 +130,7 @@ class AttachmentManifestExportRequestControllerTest {
                 .andExpect(jsonPath("$.size").value(content.length))
                 .andReturn();
 
-        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asText();
+        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asString();
         assertThat(result.getResponse().getHeader(HttpHeaders.LOCATION))
                 .contains("/v2.0/attachment-manifest-export-requests/")
                 .endsWith("/" + id);

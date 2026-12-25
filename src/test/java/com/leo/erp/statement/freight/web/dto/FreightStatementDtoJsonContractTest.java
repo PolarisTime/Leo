@@ -3,7 +3,7 @@ package com.leo.erp.statement.freight.web.dto;
 import com.leo.erp.common.config.JacksonConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -20,13 +20,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class FreightStatementDtoJsonContractTest {
 
-    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    private ObjectMapper objectMapper;
 
     @BeforeEach
     void setUp() {
-        Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-        new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer().customize(builder);
-        objectMapper = builder.build();
+        objectMapper = new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     private FreightStatementItemResponse sampleItemResponse() {

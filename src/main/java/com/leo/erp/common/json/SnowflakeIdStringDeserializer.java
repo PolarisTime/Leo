@@ -1,12 +1,10 @@
 package com.leo.erp.common.json;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonToken;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.exc.InvalidFormatException;
-
-import java.io.IOException;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.exc.InvalidFormatException;
 
 /**
  * 雪花 ID 请求字段专用反序列化：只接受十进制字符串。
@@ -15,16 +13,16 @@ import java.io.IOException;
  * Number 就会静默丢失低位。全局 {@code SnowflakeSafeLongDeserializer} 仍兼容 ≤ 2^53-1 的历史
  * 数值入参，本反序列化器用于已明确收紧契约的接口字段，直接拒绝任何数值形式。
  */
-public class SnowflakeIdStringDeserializer extends JsonDeserializer<Long> {
+public class SnowflakeIdStringDeserializer extends ValueDeserializer<Long> {
 
     @Override
-    public Long deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+    public Long deserialize(JsonParser p, DeserializationContext ctxt) {
         JsonToken token = p.currentToken();
         if (token == JsonToken.VALUE_NUMBER_INT || token == JsonToken.VALUE_NUMBER_FLOAT) {
-            throw InvalidFormatException.from(p, "雪花 ID 必须以十进制字符串传递", p.getText(), Long.class);
+            throw InvalidFormatException.from(p, "雪花 ID 必须以十进制字符串传递", p.getString(), Long.class);
         }
         if (token == JsonToken.VALUE_STRING) {
-            String text = p.getText().trim();
+            String text = p.getString().trim();
             if (text.isEmpty()) {
                 return null;
             }

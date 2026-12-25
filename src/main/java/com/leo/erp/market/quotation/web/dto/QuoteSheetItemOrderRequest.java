@@ -1,6 +1,6 @@
 package com.leo.erp.market.quotation.web.dto;
 
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonDeserialize;
 import com.leo.erp.common.json.SnowflakeIdStringDeserializer;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;

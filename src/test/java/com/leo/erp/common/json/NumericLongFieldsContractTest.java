@@ -1,14 +1,12 @@
 package com.leo.erp.common.json;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.api.PageResponse;
 import com.leo.erp.common.config.JacksonConfig;
 import com.leo.erp.inventory.web.dto.InventoryBalanceResponse;
 import com.leo.erp.system.dashboard.web.dto.DashboardSummaryResponse;
 import com.leo.erp.system.operationlog.web.dto.OperationLogSummaryResponse;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import java.util.List;
 
@@ -24,11 +22,7 @@ class NumericLongFieldsContractTest {
     }
 
     private ObjectMapper mapper() {
-        Jackson2ObjectMapperBuilder builder = new Jackson2ObjectMapperBuilder();
-        Jackson2ObjectMapperBuilderCustomizer customizer =
-                new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer();
-        customizer.customize(builder);
-        return builder.build();
+        return new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     @Test

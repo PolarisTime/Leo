@@ -1,6 +1,6 @@
 package com.leo.erp.finance.cashledger.web;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.leo.erp.common.api.ApiProblemFactory;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
@@ -29,8 +29,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.ByteArrayHttpMessageConverter;
 import org.springframework.http.converter.ResourceHttpMessageConverter;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -71,7 +70,7 @@ class CashLedgerExportRequestControllerTest {
     private CashLedgerService cashLedgerService;
 
     private CashLedgerExportArtifactService artifactService;
-    private ObjectMapper objectMapper;
+    private JsonMapper objectMapper;
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -89,7 +88,7 @@ class CashLedgerExportRequestControllerTest {
                 .setCustomArgumentResolvers(
                         new org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver())
                 .setMessageConverters(
-                        new MappingJackson2HttpMessageConverter(objectMapper),
+                        new JacksonJsonHttpMessageConverter(objectMapper.rebuild()),
                         new ResourceHttpMessageConverter(),
                         new ByteArrayHttpMessageConverter())
                 .build();
@@ -100,12 +99,8 @@ class CashLedgerExportRequestControllerTest {
         SecurityContextHolder.clearContext();
     }
 
-    private ObjectMapper jsonObjectMapper() {
-        Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-        new com.leo.erp.common.config.JacksonConfig("Asia/Shanghai")
-                .jackson2ObjectMapperBuilderCustomizer()
-                .customize(builder);
-        return builder.build();
+    private JsonMapper jsonObjectMapper() {
+        return new com.leo.erp.common.config.JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     private void stubExport(byte[] content) {
@@ -139,7 +134,7 @@ class CashLedgerExportRequestControllerTest {
                 org.mockito.ArgumentMatchers.isNull(),
                 org.mockito.ArgumentMatchers.isNull());
 
-        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asText();
+        String id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asString();
         assertThat(result.getResponse().getHeader(HttpHeaders.LOCATION))
                 .contains("/v2.0/cash-ledger-export-requests/")
                 .endsWith("/" + id);
@@ -208,6 +203,6 @@ class CashLedgerExportRequestControllerTest {
                         .content("{\"settlementCompanyId\":\"1\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asText();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asString();
     }
 }

@@ -1,6 +1,6 @@
 package com.leo.erp.security.jwt;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.api.ApiProblemFactory;
 import com.leo.erp.common.api.ApiErrorResponseWriter;
 import com.leo.erp.security.config.AuthFallbackProperties;

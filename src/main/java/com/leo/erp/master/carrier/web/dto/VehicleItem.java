@@ -1,7 +1,7 @@
 package com.leo.erp.master.carrier.web.dto;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 import com.leo.erp.common.support.PhoneMaskSerializer;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;

@@ -1,8 +1,9 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -116,16 +117,14 @@ class PrintRecordLayoutPreparerTest {
      */
     @Test
     void adaptiveFieldRules_mustBeOrderedByDescendingWidth() {
-        PrintRuntimeProperties properties =
-                new PrintRuntimeProperties(new com.fasterxml.jackson.databind.ObjectMapper());
-        for (com.fasterxml.jackson.databind.JsonNode field
-                : properties.childObjects(properties.topLevelFields().path("adaptiveFields"))) {
+        PrintRuntimeProperties properties = new PrintRuntimeProperties(new ObjectMapper());
+        for (JsonNode field : properties.childObjects(properties.topLevelFields().path("adaptiveFields"))) {
             int previous = Integer.MAX_VALUE;
-            for (com.fasterxml.jackson.databind.JsonNode rule : properties.childObjects(field.path("rules"))) {
+            for (JsonNode rule : properties.childObjects(field.path("rules"))) {
                 int width = properties.integer(rule, "minDisplayWidth", Integer.MAX_VALUE);
                 assertThat(width)
                         .as("adaptiveFields[%s] 的 rules 必须按 minDisplayWidth 降序",
-                                field.path("sourceField").asText())
+                                field.path("sourceField").asString())
                         .isLessThan(previous);
                 previous = width;
             }

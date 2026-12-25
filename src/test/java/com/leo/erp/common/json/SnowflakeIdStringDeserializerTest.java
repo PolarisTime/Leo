@@ -1,7 +1,7 @@
 package com.leo.erp.common.json;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -11,7 +11,7 @@ class SnowflakeIdStringDeserializerTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     static class AnnotatedPayload {
-        @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = SnowflakeIdStringDeserializer.class)
+        @tools.jackson.databind.annotation.JsonDeserialize(using = SnowflakeIdStringDeserializer.class)
         private Long id;
 
         public Long getId() {

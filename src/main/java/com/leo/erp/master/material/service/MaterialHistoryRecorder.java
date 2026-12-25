@@ -4,8 +4,8 @@ import com.leo.erp.common.support.SnowflakeIdGenerator;
 import com.leo.erp.master.material.domain.MaterialSnapshot;
 import com.leo.erp.master.material.domain.entity.MaterialHistory;
 import com.leo.erp.master.material.repository.MaterialHistoryRepository;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
 /**
@@ -61,7 +61,7 @@ public class MaterialHistoryRecorder {
         }
         try {
             return objectMapper.readValue(json, MaterialSnapshot.class);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("商品历史快照解析失败", exception);
         }
     }
@@ -72,7 +72,7 @@ public class MaterialHistoryRecorder {
         }
         try {
             return objectMapper.writeValueAsString(snapshot);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("商品历史快照序列化失败", exception);
         }
     }

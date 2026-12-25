@@ -229,7 +229,7 @@ class GlobalExceptionHandlerConnectionFailureTest {
         ResponseEntity<?> response = handler.handleConstraintViolation(
                 new ConstraintViolationException(violations), request());
 
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
         ProblemDetail problem = problemOf(response);
         assertThat(problem.getProperties().get("code")).isEqualTo(ErrorCode.VALIDATION_ERROR.getCode());
         assertThat(problem.getProperties()).containsKey("errors");
@@ -239,7 +239,8 @@ class GlobalExceptionHandlerConnectionFailureTest {
     @Test
     void noResourceFound_stillMapsTo404() {
         ResponseEntity<?> response = handler.handleNoResourceFound(
-                new NoResourceFoundException(HttpMethod.GET, "/api/v2.0/orders/999"), request());
+                new NoResourceFoundException(HttpMethod.GET, "/api/v2.0/orders/999", "/api/v2.0/orders/999"),
+                request());
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(problemOf(response).getProperties().get("code")).isEqualTo(ErrorCode.NOT_FOUND.getCode());

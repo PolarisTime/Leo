@@ -2,12 +2,12 @@ package com.leo.erp.common.collab;
 
 import com.leo.erp.attachment.config.AttachmentProperties;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.autoconfigure.web.ServerProperties;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.boot.tomcat.autoconfigure.TomcatServerProperties;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.StandardEnvironment;
@@ -128,9 +128,9 @@ class CollabSessionPropertiesTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining(CollabSessionProperties.JWT_SECRET_ENV);
 
-        ServerProperties prodServer = bind(prodWithoutEnv, "server", ServerProperties.class);
-        assertThat(prodServer.getTomcat().getAccesslog().isEnabled()).isTrue();
-        assertThat(prodServer.getTomcat().getAccesslog().getMaxDays()).isEqualTo(30);
+        TomcatServerProperties prodTomcat = bind(prodWithoutEnv, "server.tomcat", TomcatServerProperties.class);
+        assertThat(prodTomcat.getAccesslog().isEnabled()).isTrue();
+        assertThat(prodTomcat.getAccesslog().getMaxDays()).isEqualTo(30);
 
         AttachmentProperties prodAttachment = bind(prodWithoutEnv, "leo.attachment", AttachmentProperties.class);
         assertThat(prodAttachment.getStorage().getLocal().getPath())
@@ -147,8 +147,8 @@ class CollabSessionPropertiesTest {
         assertThatCode(() -> validProdCollab.validate(prodWithEnv)).doesNotThrowAnyException();
 
         StandardEnvironment mainEnv = loadEnvironment(false, Map.of());
-        ServerProperties mainServer = bind(mainEnv, "server", ServerProperties.class);
-        assertThat(mainServer.getTomcat().getAccesslog().getMaxDays()).isEqualTo(30);
+        TomcatServerProperties mainTomcat = bind(mainEnv, "server.tomcat", TomcatServerProperties.class);
+        assertThat(mainTomcat.getAccesslog().getMaxDays()).isEqualTo(30);
     }
 
     @Test

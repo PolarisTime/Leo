@@ -1,7 +1,5 @@
 package com.leo.erp.master.supplier.web;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leo.erp.common.api.ApiProblemFactory;
 import com.leo.erp.common.api.ApiVersion;
 import com.leo.erp.common.config.JacksonConfig;
@@ -22,8 +20,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -32,10 +29,11 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -70,7 +68,7 @@ class SupplierBrandSpecControllerTest {
     @Mock
     private SupplierBrandSpecService service;
 
-    private final ObjectMapper objectMapper = objectMapper();
+    private final JsonMapper objectMapper = objectMapper();
 
     @Test
     /** 响应是数组, 每个元素恰好 5 个字段; spec 是数字, 不是字符串。 */
@@ -85,12 +83,12 @@ class SupplierBrandSpecControllerTest {
         assertThat(body.isArray()).isTrue();
         assertThat(body).hasSize(2);
         assertThat(fieldNames(body.get(0))).containsExactlyInAnyOrderElementsOf(ELEMENT_FIELDS);
-        assertThat(body.get(0).get("brandName").asText()).isEqualTo("永钢");
-        assertThat(body.get(0).get("category").asText()).isEqualTo("HRB400E");
-        assertThat(body.get(0).get("material").asText()).isEqualTo("螺纹钢");
+        assertThat(body.get(0).get("brandName").asString()).isEqualTo("永钢");
+        assertThat(body.get(0).get("category").asString()).isEqualTo("HRB400E");
+        assertThat(body.get(0).get("material").asString()).isEqualTo("螺纹钢");
         assertThat(body.get(0).get("spec").isNumber()).isTrue();
         assertThat(body.get(0).get("spec").asInt()).isEqualTo(12);
-        assertThat(body.get(0).get("length").asText()).isEqualTo("9米");
+        assertThat(body.get(0).get("length").asString()).isEqualTo("9米");
     }
 
     @Test
@@ -220,14 +218,12 @@ class SupplierBrandSpecControllerTest {
         return MockMvcBuilders
                 .standaloneSetup(new SupplierBrandSpecController(service))
                 .setControllerAdvice(new GlobalExceptionHandler(new ApiProblemFactory("Asia/Shanghai")))
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
+                .setMessageConverters(new JacksonJsonHttpMessageConverter(objectMapper.rebuild()))
                 .build();
     }
 
-    private static ObjectMapper objectMapper() {
-        Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-        new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer().customize(builder);
-        return builder.build();
+    private static JsonMapper objectMapper() {
+        return new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     private String requestBody() {
@@ -244,9 +240,6 @@ class SupplierBrandSpecControllerTest {
     }
 
     private List<String> fieldNames(JsonNode node) {
-        List<String> names = new ArrayList<>();
-        Iterator<String> iterator = node.fieldNames();
-        iterator.forEachRemaining(names::add);
-        return names;
+        return new ArrayList<>(node.propertyNames());
     }
 }

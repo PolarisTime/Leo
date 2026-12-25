@@ -1,13 +1,12 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.itextpdf.kernel.colors.ColorConstants;
 import com.itextpdf.kernel.font.PdfFont;
 import com.itextpdf.kernel.geom.Rectangle;
 import com.itextpdf.kernel.pdf.canvas.PdfCanvas;
 import org.springframework.stereotype.Service;
 
-import java.util.Iterator;
 import java.util.Map;
 
 @Service
@@ -32,9 +31,7 @@ public class PrintPdfPageContentRenderer {
         if (!fieldsConfig.isObject()) {
             return;
         }
-        Iterator<Map.Entry<String, JsonNode>> configuredFields = fieldsConfig.fields();
-        while (configuredFields.hasNext()) {
-            Map.Entry<String, JsonNode> entry = configuredFields.next();
+        for (Map.Entry<String, JsonNode> entry : fieldsConfig.properties()) {
             String fieldName = entry.getKey();
             JsonNode fieldConfig = entry.getValue();
             String value = valueResolver.fieldValue(data, fieldConfig, fieldName);
@@ -93,6 +90,6 @@ public class PrintPdfPageContentRenderer {
 
     private String text(JsonNode node, String field, String fallback) {
         JsonNode child = node.path(field);
-        return child.isMissingNode() || child.isNull() ? fallback : child.asText(fallback);
+        return child.isMissingNode() || child.isNull() ? fallback : child.asString(fallback);
     }
 }

@@ -1,12 +1,10 @@
 package com.leo.erp.common.json;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.BeanProperty;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.deser.ContextualDeserializer;
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.BeanProperty;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.ValueDeserializer;
 
-import java.io.IOException;
 import java.util.Set;
 
 /**
@@ -18,7 +16,7 @@ import java.util.Set;
  *
  * <p>密码类字段保留原值：首尾空格可能是有意义的口令字符。
  */
-public class TrimmingStringDeserializer extends JsonDeserializer<String> implements ContextualDeserializer {
+public class TrimmingStringDeserializer extends ValueDeserializer<String> {
 
     private static final Set<String> PRESERVED_PROPERTIES = Set.of(
             "password", "currentPassword", "oldPassword", "newPassword", "rawPassword");
@@ -34,7 +32,7 @@ public class TrimmingStringDeserializer extends JsonDeserializer<String> impleme
     }
 
     @Override
-    public JsonDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
+    public ValueDeserializer<?> createContextual(DeserializationContext ctxt, BeanProperty property) {
         if (property != null && PRESERVED_PROPERTIES.contains(property.getName())) {
             return new TrimmingStringDeserializer(false);
         }
@@ -42,7 +40,7 @@ public class TrimmingStringDeserializer extends JsonDeserializer<String> impleme
     }
 
     @Override
-    public String deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+    public String deserialize(JsonParser p, DeserializationContext ctxt) {
         String value = p.getValueAsString();
         if (value == null || !trim) {
             return value;

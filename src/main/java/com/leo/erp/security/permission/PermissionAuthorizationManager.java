@@ -9,6 +9,7 @@ import org.aopalliance.intercept.MethodInvocation;
 import org.springframework.core.annotation.AnnotationUtils;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.authorization.AuthorizationResult;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.util.ClassUtils;
@@ -28,7 +29,9 @@ import org.springframework.util.ClassUtils;
 public final class PermissionAuthorizationManager implements AuthorizationManager<MethodInvocation> {
 
     @Override
-    public AuthorizationDecision check(Supplier<Authentication> authentication, MethodInvocation invocation) {
+    public AuthorizationResult authorize(
+            Supplier<? extends Authentication> authentication,
+            MethodInvocation invocation) {
         RequirePermission annotation = findAnnotation(invocation);
         if (annotation == null || annotation.value().length == 0) {
             return new AuthorizationDecision(true);

@@ -1,9 +1,6 @@
 package com.leo.erp.common.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.ObjectMapper.DefaultTyping;
-import com.fasterxml.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
-import com.fasterxml.jackson.databind.jsontype.PolymorphicTypeValidator;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cache.Cache;
@@ -17,9 +14,15 @@ import org.springframework.data.redis.cache.RedisCacheConfiguration;
 import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.cache.RedisCacheWriter;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
-import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSerializer;
+import org.springframework.data.redis.serializer.GenericJacksonJsonRedisSerializer;
 import org.springframework.data.redis.serializer.RedisSerializationContext;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
+import tools.jackson.databind.DefaultTyping;
+import tools.jackson.databind.JavaType;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
+import tools.jackson.databind.jsontype.PolymorphicTypeValidator;
+import tools.jackson.databind.jsontype.impl.DefaultTypeResolverBuilder;
 
 import java.time.Duration;
 
@@ -40,15 +43,15 @@ public class CacheConfig implements CachingConfigurer {
      * 造成大面积缓存穿透。单独分 region 后影响面收敛到项目自身。</p>
      */
     public static final String CACHE_PROJECT_OPTIONS = "project-options";
-    public static final String CACHE_KEY_PREFIX = "leo:cache:v4:";
+    public static final String CACHE_KEY_PREFIX = "leo:cache:v5:";
     static final int CACHE_CLEAR_SCAN_BATCH_SIZE = 256;
     private static final String TYPE_HINT_PROPERTY = "@class";
 
     @Bean
     public RedisCacheManager cacheManager(RedisConnectionFactory connectionFactory,
-                                          ObjectMapper objectMapper,
+                                          JsonMapper jsonMapper,
                                           RedisTuningProperties redisTuningProperties) {
-        GenericJackson2JsonRedisSerializer serializer = redisValueSerializer(objectMapper);
+        GenericJacksonJsonRedisSerializer serializer = redisValueSerializer(jsonMapper);
 
         RedisCacheConfiguration staticConfig = cacheConfiguration(
                 redisTuningProperties.getCache().getStaticTtl(),
@@ -101,14 +104,11 @@ public class CacheConfig implements CachingConfigurer {
         };
     }
 
-    static GenericJackson2JsonRedisSerializer redisValueSerializer(ObjectMapper objectMapper) {
-        ObjectMapper redisObjectMapper = objectMapper.copy();
-        redisObjectMapper.activateDefaultTypingAsProperty(
-                redisCacheTypeValidator(),
-                DefaultTyping.EVERYTHING,
-                TYPE_HINT_PROPERTY
-        );
-        return new GenericJackson2JsonRedisSerializer(redisObjectMapper);
+    static GenericJacksonJsonRedisSerializer redisValueSerializer(JsonMapper jsonMapper) {
+        JsonMapper redisJsonMapper = jsonMapper.rebuild()
+                .setDefaultTyping(new RedisCacheTypeResolverBuilder(redisCacheTypeValidator()))
+                .build();
+        return new GenericJacksonJsonRedisSerializer(redisJsonMapper);
     }
 
     private static PolymorphicTypeValidator redisCacheTypeValidator() {
@@ -122,12 +122,39 @@ public class CacheConfig implements CachingConfigurer {
     }
 
     static RedisCacheConfiguration cacheConfiguration(Duration ttl,
-                                                      GenericJackson2JsonRedisSerializer serializer) {
+                                                      GenericJacksonJsonRedisSerializer serializer) {
         return RedisCacheConfiguration.defaultCacheConfig()
                 .entryTtl(ttl)
                 .prefixCacheNameWith(CACHE_KEY_PREFIX)
                 .disableCachingNullValues()
-                .serializeKeysWith(RedisSerializationContext.SerializationPair.fromSerializer(new StringRedisSerializer()))
+                .serializeKeysWith(
+                        RedisSerializationContext.SerializationPair.fromSerializer(new StringRedisSerializer()))
                 .serializeValuesWith(RedisSerializationContext.SerializationPair.fromSerializer(serializer));
+    }
+
+    /**
+     * Jackson 3 移除了 {@code DefaultTyping.EVERYTHING}；{@link DefaultTyping#NON_FINAL_AND_RECORDS}
+     * 覆盖业务 DTO（含 Java record）与可变集合，但不会为 {@code Stream.toList()} / {@code List.of()}
+     * 返回的 {@code final} 不可变集合写外层类型包装。显式纳入容器类型，保证 {@code @Cacheable}
+     * 列表返回值在 {@link GenericJacksonJsonRedisSerializer} 下可无损反序列化。
+     */
+    private static final class RedisCacheTypeResolverBuilder extends DefaultTypeResolverBuilder {
+
+        private static final long serialVersionUID = 1L;
+
+        private RedisCacheTypeResolverBuilder(PolymorphicTypeValidator validator) {
+            super(
+                    validator,
+                    DefaultTyping.NON_FINAL_AND_RECORDS,
+                    JsonTypeInfo.As.PROPERTY,
+                    JsonTypeInfo.Id.CLASS,
+                    TYPE_HINT_PROPERTY
+            );
+        }
+
+        @Override
+        public boolean useForType(JavaType type) {
+            return super.useForType(type) || type.isContainerType();
+        }
     }
 }

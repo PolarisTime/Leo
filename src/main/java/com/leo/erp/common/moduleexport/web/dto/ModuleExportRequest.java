@@ -1,6 +1,6 @@
 package com.leo.erp.common.moduleexport.web.dto;
 
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonDeserialize;
 import com.leo.erp.common.json.SnowflakeIdStringDeserializer;
 import com.leo.erp.common.moduleexport.service.ModuleExportService;
 import jakarta.validation.constraints.NotBlank;

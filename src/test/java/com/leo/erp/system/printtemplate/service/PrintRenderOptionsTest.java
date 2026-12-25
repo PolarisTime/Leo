@@ -1,6 +1,6 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -85,7 +85,8 @@ class PrintRenderOptionsTest {
 
     @Test
     void jsonShouldDeserializeSplitItemIdsAlongWithSplitPieceCount() throws Exception {
-        PrintRenderOptions options = new ObjectMapper().readValue(
+        ObjectMapper objectMapper = new com.leo.erp.common.config.JacksonConfig("Asia/Shanghai").createJsonMapper();
+        PrintRenderOptions options = objectMapper.readValue(
                 """
                 {"splitPieceCount":25,"splitItemIds":["357099695337644032","357099695341838336"]}
                 """,
@@ -98,7 +99,8 @@ class PrintRenderOptionsTest {
 
     @Test
     void jsonShouldKeepSplitItemIdsNullWhenAbsent() throws Exception {
-        PrintRenderOptions options = new ObjectMapper().readValue(
+        ObjectMapper objectMapper = new com.leo.erp.common.config.JacksonConfig("Asia/Shanghai").createJsonMapper();
+        PrintRenderOptions options = objectMapper.readValue(
                 """
                 {"splitPieceCount":25}
                 """,

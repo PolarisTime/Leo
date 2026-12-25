@@ -1,10 +1,8 @@
 package com.leo.erp.common.json;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.config.JacksonConfig;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -23,11 +21,7 @@ class SnowflakeIdStrictInputTest {
     }
 
     private ObjectMapper mapper() {
-        Jackson2ObjectMapperBuilder builder = new Jackson2ObjectMapperBuilder();
-        Jackson2ObjectMapperBuilderCustomizer customizer =
-                new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer();
-        customizer.customize(builder);
-        return builder.build();
+        return new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     @Test

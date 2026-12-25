@@ -3,12 +3,13 @@ package com.leo.erp.common.config;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointProperties;
 import org.springframework.boot.actuate.autoconfigure.web.server.ManagementServerProperties;
-import org.springframework.boot.autoconfigure.web.ServerProperties;
+import org.springframework.boot.autoconfigure.web.ErrorProperties;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.boot.web.server.autoconfigure.ServerProperties;
 import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
@@ -25,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@link Binder} + 占位符解析，再断言绑定后的对象。旧路径（{@code /actuator}、{@code /api-docs}、
  * {@code /doc}、{@code /error}）不得再作为有效配置出现，防止后人改回。</p>
  *
- * <p>独立管理端口与同端口的路径拼接规则（Spring Boot 3.5 语义）也在这里钉住：</p>
+ * <p>独立管理端口与同端口的路径拼接规则（Spring Boot 4 语义）也在这里钉住：</p>
  * <ul>
  *   <li>同端口（本地/测试）：{@code server.servlet.context-path} + {@code management.endpoints.web.base-path}
  *       = {@code /api/v2.0/actuator}，此时 {@code management.server.base-path} 不生效；</li>
@@ -44,11 +45,12 @@ class FrameworkEndpointPathsConfigurationTest {
         StandardEnvironment environment = loadEnvironment(false);
 
         ServerProperties server = bind(environment, "server", ServerProperties.class);
+        ErrorProperties error = bind(environment, "spring.web.error", ErrorProperties.class);
         WebEndpointProperties managementEndpoints =
                 bind(environment, "management.endpoints.web", WebEndpointProperties.class);
 
         assertThat(server.getServlet().getContextPath()).isEqualTo("/api");
-        assertThat(server.getError().getPath()).isEqualTo(SERVER_ERROR_PATH);
+        assertThat(error.getPath()).isEqualTo(SERVER_ERROR_PATH);
         assertThat(managementEndpoints.getBasePath()).isEqualTo(ACTUATOR_BASE_PATH);
         assertThat(managementEndpoints.getExposure().getInclude())
                 .containsExactlyInAnyOrder("health", "loggers", "configprops");
@@ -58,7 +60,7 @@ class FrameworkEndpointPathsConfigurationTest {
                 .isEqualTo(API_V2_PREFIX + "/actuator");
 
         // 旧路径不得再是有效配置（改回即测试失败）。
-        assertThat(server.getError().getPath()).isNotEqualTo("/error");
+        assertThat(error.getPath()).isNotEqualTo("/error");
         assertThat(managementEndpoints.getBasePath()).isNotEqualTo("/actuator");
 
         // springdoc 的配置没有对应的强类型 @ConfigurationProperties 绑定需求，直接断言解析后的属性值。

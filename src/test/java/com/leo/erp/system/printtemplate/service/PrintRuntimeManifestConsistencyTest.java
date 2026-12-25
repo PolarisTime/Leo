@@ -1,6 +1,6 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.security.permission.PermissionCodes;
 import org.junit.jupiter.api.Test;
 

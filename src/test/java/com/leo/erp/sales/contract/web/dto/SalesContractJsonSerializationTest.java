@@ -1,9 +1,8 @@
 package com.leo.erp.sales.contract.web.dto;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.config.JacksonConfig;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -14,9 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SalesContractJsonSerializationTest {
 
     private ObjectMapper objectMapper() {
-        Jackson2ObjectMapperBuilder builder = new Jackson2ObjectMapperBuilder();
-        new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer().customize(builder);
-        return builder.build();
+        return new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     @Test

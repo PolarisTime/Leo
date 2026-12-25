@@ -1,6 +1,6 @@
 package com.leo.erp.finance.payment.web.dto;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.config.JacksonConfig;
 import com.leo.erp.finance.payment.domain.entity.Payment;
 import com.leo.erp.finance.payment.mapper.PaymentMapperImpl;
@@ -9,8 +9,6 @@ import com.leo.erp.finance.receipt.mapper.ReceiptMapperImpl;
 import com.leo.erp.finance.receipt.web.dto.ReceiptResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,11 +25,7 @@ class FinanceResponseVersionContractTest {
 
     @BeforeEach
     void setUp() {
-        Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-        Jackson2ObjectMapperBuilderCustomizer customizer =
-                new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer();
-        customizer.customize(builder);
-        objectMapper = builder.build();
+        objectMapper = new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     @Test

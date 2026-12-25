@@ -1,6 +1,6 @@
 package com.leo.erp.common.api;
 
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 import com.leo.erp.common.json.NumericLongSerializer;
 import org.springframework.data.domain.Page;
 

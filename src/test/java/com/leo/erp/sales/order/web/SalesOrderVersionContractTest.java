@@ -1,6 +1,6 @@
 package com.leo.erp.sales.order.web;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.leo.erp.common.api.ApiProblemFactory;
 import com.leo.erp.common.config.JacksonConfig;
 import com.leo.erp.common.error.BusinessException;
@@ -23,8 +23,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -77,13 +76,11 @@ class SalesOrderVersionContractTest {
     @Mock
     private SalesOrderDocumentFlowService documentFlowService;
 
-    private ObjectMapper objectMapper;
+    private JsonMapper objectMapper;
 
     @BeforeEach
     void setUp() {
-        Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-        new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer().customize(builder);
-        objectMapper = builder.build();
+        objectMapper = new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     @Test
@@ -170,7 +167,7 @@ class SalesOrderVersionContractTest {
                         properties))
                 .setCustomArgumentResolvers(new PageQueryArgumentResolver(() -> 20))
                 .setControllerAdvice(new GlobalExceptionHandler(new ApiProblemFactory("Asia/Shanghai")))
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
+                .setMessageConverters(new JacksonJsonHttpMessageConverter(objectMapper.rebuild()))
                 .build();
     }
 

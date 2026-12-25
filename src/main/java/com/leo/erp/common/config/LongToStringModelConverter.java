@@ -1,6 +1,6 @@
 package com.leo.erp.common.config;
 
-import com.fasterxml.jackson.databind.JavaType;
+import tools.jackson.databind.JavaType;
 import com.leo.erp.common.validation.SnowflakeId;
 import io.swagger.v3.core.converter.AnnotatedType;
 import io.swagger.v3.core.converter.ModelConverter;
@@ -11,13 +11,16 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /**
  * 将 Long/long 的 OpenAPI schema 由 integer/int64 校正为 string/int64，
  * 与 {@link JacksonConfig} 使用 ToStringSerializer 将 Long 序列化为十进制字符串的对外契约保持一致。
  *
  * <p>先委托给 springdoc/swagger 默认解析链完成字段、注解、示例与缓存处理，
- * 再仅当解析类型确实为 Long/long 时改写 type，因此不会影响 Integer、Short、Byte、
+ * 再仅当解析类型确实为 Long/long 时改写 type（兼容 OpenAPI 3.0 的 {@code type} 与
+ * OpenAPI 3.1 的 {@code types} 集合），因此不会影响 Integer、Short、Byte、
  * BigDecimal 与日期时间等其它类型；对集合元素、Map 值等泛型位置同样生效。</p>
  *
  * <p>被 {@link SnowflakeId} 标注的字段额外补上正整数约束与 19 位示例
@@ -29,6 +32,8 @@ import java.util.Iterator;
 public class LongToStringModelConverter implements ModelConverter {
 
     private static final String TYPE_STRING = "string";
+    private static final String TYPE_INTEGER = "integer";
+    private static final String TYPE_NUMBER = "number";
 
     /** 雪花 ID 的十进制形态：首位非零，最多 19 位（≤ Long.MAX_VALUE）。 */
     static final String SNOWFLAKE_ID_PATTERN = "^[1-9]\\d{0,18}$";
@@ -43,13 +48,39 @@ public class LongToStringModelConverter implements ModelConverter {
         }
         Schema<?> schema = chain.next().resolve(type, context, chain);
         if (schema != null && isLong(type)) {
-            schema.setType(TYPE_STRING);
+            rewriteTypeToString(schema);
             if (isSnowflakeId(type)) {
                 schema.setPattern(SNOWFLAKE_ID_PATTERN);
                 schema.setExample(SNOWFLAKE_ID_EXAMPLE);
+            } else if (schema.getExample() instanceof Number numberExample) {
+                schema.setExample(numberExample.toString());
             }
         }
         return schema;
+    }
+
+    /**
+     * 同时更新 OpenAPI 3.0 的 {@code type} 与 OpenAPI 3.1 的 {@code types} 集合，
+     * 避免 springdoc 3.x 默认启用 OAS 3.1 后 {@code JsonSchema} 继续把 {@code types=[integer]}
+     * 序列化为 {@code "type":"integer"} 并在 {@code setExample} 时将字符串示例反转为数字。
+     */
+    private void rewriteTypeToString(Schema<?> schema) {
+        schema.setType(TYPE_STRING);
+        Set<String> existingTypes = schema.getTypes();
+        Set<String> updatedTypes = new LinkedHashSet<>();
+        if (existingTypes != null && !existingTypes.isEmpty()) {
+            for (String existingType : existingTypes) {
+                if (TYPE_INTEGER.equals(existingType) || TYPE_NUMBER.equals(existingType)) {
+                    updatedTypes.add(TYPE_STRING);
+                } else {
+                    updatedTypes.add(existingType);
+                }
+            }
+        }
+        if (updatedTypes.isEmpty()) {
+            updatedTypes.add(TYPE_STRING);
+        }
+        schema.setTypes(updatedTypes);
     }
 
     private boolean isSnowflakeId(AnnotatedType type) {

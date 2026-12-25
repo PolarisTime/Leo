@@ -1,9 +1,9 @@
 package com.leo.erp.common.support;
 
 import lombok.extern.slf4j.Slf4j;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.config.RedisTuningProperties;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.RedisConnection;
@@ -51,7 +51,7 @@ public class RedisJsonCacheSupport {
             if (cached != null && !cached.isBlank()) {
                 return Optional.ofNullable(objectMapper.readValue(cached, typeReference));
             }
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             delete(key);
         } catch (RuntimeException ex) {
             log.warn("Redis cache read failed, key={}", key, ex);
@@ -68,7 +68,7 @@ public class RedisJsonCacheSupport {
             if (cached != null && !cached.isBlank()) {
                 return Optional.ofNullable(objectMapper.readValue(cached, type));
             }
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             delete(key);
         } catch (RuntimeException ex) {
             log.warn("Redis cache read failed, key={}", key, ex);
@@ -82,7 +82,7 @@ public class RedisJsonCacheSupport {
         }
         try {
             redisTemplate.opsForValue().set(key, objectMapper.writeValueAsString(value), redisTuningProperties.withTtlJitter(ttl));
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             log.warn("Redis cache serialization failed, key={}", key, ex);
         } catch (RuntimeException ex) {
             log.warn("Redis cache write failed, key={}", key, ex);

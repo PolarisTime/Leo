@@ -7,9 +7,9 @@ import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.system.company.domain.entity.CompanySetting;
 import com.leo.erp.system.company.web.dto.CompanySettlementAccountRequest;
 import com.leo.erp.system.company.web.dto.CompanySettlementAccountResponse;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -77,7 +77,7 @@ public class CompanySettlementAccountCodec {
                 if (accounts != null && !accounts.isEmpty()) {
                     return accounts;
                 }
-            } catch (JsonProcessingException ex) {
+            } catch (JacksonException ex) {
                 throw new IllegalStateException("公司结算信息解析失败", ex);
             }
         }
@@ -99,7 +99,7 @@ public class CompanySettlementAccountCodec {
     public String write(List<CompanySettlementAccountResponse> settlementAccounts) {
         try {
             return objectMapper.writeValueAsString(settlementAccounts);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("公司结算信息序列化失败", ex);
         }
     }

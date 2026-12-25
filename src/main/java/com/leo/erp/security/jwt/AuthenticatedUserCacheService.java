@@ -1,7 +1,7 @@
 package com.leo.erp.security.jwt;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.auth.api.AuthenticationAccountQuery;
 import com.leo.erp.common.config.RedisTuningProperties;
 import com.leo.erp.security.config.AuthFallbackProperties;
@@ -177,7 +177,7 @@ public class AuthenticatedUserCacheService {
         try {
             CachedAuthenticatedUser snapshot = objectMapper.readValue(cached, CachedAuthenticatedUser.class);
             return Optional.of(snapshot.toPrincipal());
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             redisTemplate.delete(cacheKey);
             return Optional.empty();
         }
@@ -310,7 +310,7 @@ public class AuthenticatedUserCacheService {
                     String.valueOf(redisTuningProperties.authUserIndexTtl().toMillis()),
                     String.valueOf(snapshot.userId())
             );
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("认证用户缓存序列化失败", ex);
         }
     }

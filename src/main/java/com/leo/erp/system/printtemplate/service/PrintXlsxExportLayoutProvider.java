@@ -1,6 +1,6 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
 import com.leo.erp.system.printtemplate.api.PrintLayoutQuery;

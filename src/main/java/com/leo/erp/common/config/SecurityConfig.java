@@ -61,7 +61,7 @@ public class SecurityConfig {
                                                    HttpIdempotencyFilter httpIdempotencyFilter,
                                                    RateLimitFilter rateLimitFilter,
                                                    ApiErrorResponseWriter errorResponseWriter,
-                                                   @Value("${server.error.path:${error.path:/error}}")
+                                                   @Value("${spring.web.error.path:${error.path:/error}}")
                                                    String errorPath) throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)

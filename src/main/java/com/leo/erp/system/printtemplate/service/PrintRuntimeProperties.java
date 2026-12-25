@@ -1,8 +1,9 @@
 package com.leo.erp.system.printtemplate.service;
 
 import com.leo.erp.common.support.SqlIdentifier;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
 import org.springframework.core.io.ClassPathResource;
@@ -54,7 +55,7 @@ public class PrintRuntimeProperties {
      */
     List<String> printableModules() {
         List<String> result = new ArrayList<>();
-        root.path("modules").fieldNames().forEachRemaining(moduleKey -> {
+        root.path("modules").propertyNames().forEach(moduleKey -> {
             if (root.path("modules").path(moduleKey).path("printable").asBoolean(false)) {
                 result.add(moduleKey);
             }
@@ -70,7 +71,7 @@ public class PrintRuntimeProperties {
     /** 该模块的读取权限码（与 PermissionCodes 的 xxx_READ 一致）；未配置返回 null。 */
     String readPermission(String moduleKey) {
         JsonNode value = root.path("modules").path(moduleKey).get("readPermission");
-        return value == null || value.isNull() ? null : value.asText();
+        return value == null || value.isNull() ? null : value.asString(null);
     }
 
     JsonNode pieceWeightConfig() {
@@ -115,8 +116,8 @@ public class PrintRuntimeProperties {
         if (value.isInt()) {
             return value.asInt();
         }
-        if (value.isTextual()) {
-            return scale(value.asText(), fallback);
+        if (value.isString()) {
+            return scale(value.asString(), fallback);
         }
         return fallback;
     }
@@ -138,7 +139,7 @@ public class PrintRuntimeProperties {
 
     String text(JsonNode node, String field, String fallback) {
         JsonNode child = node.path(field);
-        return child.isMissingNode() || child.isNull() ? fallback : child.asText(fallback);
+        return child.isMissingNode() || child.isNull() ? fallback : child.asString(fallback);
     }
 
     int integer(JsonNode node, String field, int fallback) {
@@ -167,7 +168,7 @@ public class PrintRuntimeProperties {
         List<String> result = new ArrayList<>();
         if (node.isArray()) {
             for (JsonNode item : node) {
-                String value = item.asText("");
+                String value = item.asString("");
                 if (!value.isBlank()) {
                     result.add(value);
                 }
@@ -181,7 +182,7 @@ public class PrintRuntimeProperties {
             return Map.of();
         }
         java.util.LinkedHashMap<String, JsonNode> result = new java.util.LinkedHashMap<>();
-        node.fields().forEachRemaining(entry -> result.put(entry.getKey(), entry.getValue()));
+        node.properties().forEach(entry -> result.put(entry.getKey(), entry.getValue()));
         return result;
     }
 
@@ -250,7 +251,7 @@ public class PrintRuntimeProperties {
                 throw new BusinessException(ErrorCode.INTERNAL_ERROR, "打印运行时配置不是合法 JSON 对象");
             }
             return node;
-        } catch (IOException ex) {
+        } catch (IOException | JacksonException ex) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "读取打印运行时配置失败");
         }
     }

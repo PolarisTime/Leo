@@ -1,11 +1,10 @@
 package com.leo.erp.common.json;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.SerializerProvider;
 import com.leo.erp.common.support.PrecisionConstants;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ValueSerializer;
 
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 
@@ -18,11 +17,10 @@ import java.math.RoundingMode;
  * 而 {@code tonnageUsageRate} 不含 {@code amount} / {@code weight} 又保持 4 位，
  * 同一个响应里两个使用率精度不一致。使用率字段一律用本序列化器显式钉住精度。</p>
  */
-public class UsageRateSerializer extends JsonSerializer<BigDecimal> {
+public class UsageRateSerializer extends ValueSerializer<BigDecimal> {
 
     @Override
-    public void serialize(BigDecimal value, JsonGenerator gen, SerializerProvider serializers)
-            throws IOException {
+    public void serialize(BigDecimal value, JsonGenerator gen, SerializationContext serializers) {
         if (value == null) {
             gen.writeNull();
             return;

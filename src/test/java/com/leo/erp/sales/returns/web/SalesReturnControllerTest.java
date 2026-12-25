@@ -1,6 +1,6 @@
 package com.leo.erp.sales.returns.web;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.api.ApiProblemFactory;
 import com.leo.erp.common.api.PageFilter;
 import com.leo.erp.common.api.PageQuery;
@@ -21,10 +21,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -189,11 +187,7 @@ class SalesReturnControllerTest {
 
     @Test
     void candidateResponse_shouldSerializeSnowflakeIdsAsStrings() throws Exception {
-        Jackson2ObjectMapperBuilder builder = new Jackson2ObjectMapperBuilder();
-        Jackson2ObjectMapperBuilderCustomizer customizer =
-                new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer();
-        customizer.customize(builder);
-        ObjectMapper mapper = builder.build();
+        ObjectMapper mapper = new JacksonConfig("Asia/Shanghai").createJsonMapper();
 
         SalesReturnCandidateResponse response = new SalesReturnCandidateResponse(
                 9007199254740993L, "OB001", "SO001", 9007199254740995L, "客户A",
@@ -213,11 +207,7 @@ class SalesReturnControllerTest {
 
     @Test
     void response_shouldSerializeSnowflakeIdsAsStrings() throws Exception {
-        Jackson2ObjectMapperBuilder builder = new Jackson2ObjectMapperBuilder();
-        Jackson2ObjectMapperBuilderCustomizer customizer =
-                new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer();
-        customizer.customize(builder);
-        ObjectMapper mapper = builder.build();
+        ObjectMapper mapper = new JacksonConfig("Asia/Shanghai").createJsonMapper();
 
         SalesReturnResponse response = new SalesReturnResponse(
                 9223372036854775807L, "SR001", "SO001", 9007199254740993L, "客户A",

@@ -1,7 +1,7 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -74,10 +74,10 @@ class PrintPdfItemGrouperTest {
             JsonNode root = objectMapper.readTree(stream);
             JsonNode table = root.path("table");
             JsonNode grouping = table.path("grouping");
-            assertThat(grouping.path("by").asText()).isEqualTo("sourceNo");
+            assertThat(grouping.path("by").asString()).isEqualTo("sourceNo");
             assertThat(grouping.path("inline").asBoolean()).isTrue();
-            assertThat(grouping.path("sortBy").asText()).isEqualTo("billTime");
-            assertThat(grouping.path("sortDirection").asText()).isEqualTo("asc");
+            assertThat(grouping.path("sortBy").asString()).isEqualTo("billTime");
+            assertThat(grouping.path("sortDirection").asString()).isEqualTo("asc");
             assertThat(grouping.path("separator").asBoolean(false)).isFalse();
             assertThat(StreamSupport.stream(
                             grouping.path("blankRepeatedFields").spliterator(), false)
@@ -87,7 +87,7 @@ class PrintPdfItemGrouperTest {
 
             List<String> labels = StreamSupport.stream(
                             table.path("columns").spliterator(), false)
-                    .map(column -> column.path("label").asText())
+                    .map(column -> column.path("label").asString())
                     .toList();
             assertThat(labels).containsExactly(
                     "序号", "进货日期", "产品名称", "产地", "牌号商标", "规格型号", "长度",

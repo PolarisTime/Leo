@@ -1,8 +1,8 @@
 package com.leo.erp.system.operationlog.mapper;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.mapper.StrictMapperConfig;
 import com.leo.erp.system.operationlog.domain.entity.OperationLog;
 import com.leo.erp.system.operationlog.web.dto.OperationLogResponse;
@@ -41,7 +41,7 @@ public abstract class OperationLogMapper {
         }
         try {
             return objectMapper.readTree(requestBody);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             return null;
         }
     }

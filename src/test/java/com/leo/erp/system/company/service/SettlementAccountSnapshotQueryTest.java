@@ -1,6 +1,6 @@
 package com.leo.erp.system.company.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.support.SnowflakeIdGenerator;
 import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.system.company.api.SettlementAccountSnapshot;

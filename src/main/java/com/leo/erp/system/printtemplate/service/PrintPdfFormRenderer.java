@@ -1,6 +1,6 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.itextpdf.kernel.font.PdfFont;
 import com.itextpdf.kernel.geom.PageSize;
 import com.itextpdf.kernel.pdf.PdfDocument;
@@ -324,7 +324,7 @@ public class PrintPdfFormRenderer {
         }
         Set<String> keys = new LinkedHashSet<>();
         for (JsonNode entry : node) {
-            String key = entry.asText("").trim();
+            String key = entry.asString("").trim();
             if (!key.isBlank()) {
                 keys.add(key);
             }
@@ -369,7 +369,7 @@ public class PrintPdfFormRenderer {
         if (summary != null && summary.isObject()) {
             int summaryLines = summary.path("lines").size();
             if (summaryLines == 0
-                    && (summary.path("template").isTextual()
+                    && (summary.path("template").isString()
                     || summary.path("alignToColumns").asBoolean(false))) {
                 summaryLines = 1;
             }
@@ -396,7 +396,7 @@ public class PrintPdfFormRenderer {
         }
         List<String> values = new ArrayList<>(node.size());
         for (JsonNode entry : node) {
-            String value = entry.asText("").trim();
+            String value = entry.asString("").trim();
             if (!value.isBlank()) {
                 values.add(value);
             }

@@ -1,6 +1,6 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.itextpdf.kernel.colors.Color;
 import com.itextpdf.kernel.colors.ColorConstants;
 import com.itextpdf.kernel.colors.DeviceRgb;
@@ -393,8 +393,9 @@ public class PrintPdfDrawingSupport {
         List<String> result = new ArrayList<>();
         if (node.isArray()) {
             for (JsonNode item : node) {
-                if (!item.asText("").isBlank()) {
-                    result.add(item.asText());
+                String value = item.asString("");
+                if (!value.isBlank()) {
+                    result.add(value);
                 }
             }
         }
@@ -403,7 +404,7 @@ public class PrintPdfDrawingSupport {
 
     String text(JsonNode node, String field, String fallback) {
         JsonNode child = node.path(field);
-        return child.isMissingNode() || child.isNull() ? fallback : child.asText(fallback);
+        return child.isMissingNode() || child.isNull() ? fallback : child.asString(fallback);
     }
 
     float number(JsonNode node, String field, float fallback) {

@@ -89,7 +89,7 @@ class GlobalExceptionHandlerTooManyRequestsTest {
 
         ResponseEntity<?> unprocessable = handler.handleBusinessException(
                 new BusinessException(ErrorCode.VALIDATION_ERROR, "参数不合法"), request());
-        assertThat(unprocessable.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(unprocessable.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
         assertThat(unprocessable.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isNull();
     }
 

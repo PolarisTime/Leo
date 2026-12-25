@@ -2,17 +2,17 @@ package com.leo.erp.common.config;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.ServerProperties;
-import org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.servlet.error.ErrorMvcAutoConfiguration;
+import org.springframework.boot.autoconfigure.web.ErrorProperties;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.error.ErrorMvcAutoConfiguration;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.MediaType;
@@ -27,7 +27,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 错误分派路径的映射级验证：{@code server.error.path} 生效后，
+ * 错误分派路径的映射级验证：{@code spring.web.error.path} 生效后，
  * 新路径 {@code /v2.0/error} 必须由 {@code BasicErrorController} 承接，旧 {@code /error} 不再暴露。
  *
  * <p>用 Spring Boot 的 {@link WebApplicationContextRunner} 只装配 Web MVC + 错误分派相关的
@@ -51,7 +51,7 @@ class ErrorDispatchPathMappingTest {
                         WebMvcAutoConfiguration.class,
                         ErrorMvcAutoConfiguration.class,
                         JacksonAutoConfiguration.class))
-                .withPropertyValues("server.error.path=" + errorPath)
+                .withPropertyValues("spring.web.error.path=" + errorPath)
                 .run(context -> {
                     assertThat(context).hasNotFailed();
 
@@ -77,8 +77,8 @@ class ErrorDispatchPathMappingTest {
         Binder binder = new Binder(
                 ConfigurationPropertySources.get(environment),
                 new PropertySourcesPlaceholdersResolver(environment));
-        ServerProperties server = binder.bind("server", Bindable.of(ServerProperties.class))
-                .orElseThrow(() -> new AssertionError("无法绑定 server 配置前缀"));
-        return server.getError().getPath();
+        ErrorProperties error = binder.bind("spring.web.error", Bindable.of(ErrorProperties.class))
+                .orElseThrow(() -> new AssertionError("无法绑定 spring.web.error 配置前缀"));
+        return error.getPath();
     }
 }

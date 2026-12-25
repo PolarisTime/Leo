@@ -1,14 +1,13 @@
 package com.leo.erp.common.collab;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -67,7 +66,7 @@ public class CollabStructureNotifier {
         try {
             String message = objectMapper.writeValueAsString(payload);
             redisTemplate.convertAndSend(STRUCTURE_CHANNEL, message);
-        } catch (JsonProcessingException | RuntimeException ex) {
+        } catch (RuntimeException ex) {
             log.warn("发布协作结构变更通知失败（不影响业务落库）: room={}, event={}, error={}",
                     room, event, ex.getMessage());
         }

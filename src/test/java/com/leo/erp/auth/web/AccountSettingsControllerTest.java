@@ -12,9 +12,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leo.erp.auth.service.UserAccountService;
 import com.leo.erp.auth.service.UserAccountSettingsService;
 import com.leo.erp.auth.service.UserSettingsConflictException;
@@ -41,8 +38,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
@@ -51,6 +47,9 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * {@code /account/settings} 的 HTTP 契约锁定：v2 响应结构（sections + pages）、409 带
@@ -73,7 +72,7 @@ class AccountSettingsControllerTest {
     @Mock
     private UserAccountSettingsService userAccountSettingsService;
 
-    private final ObjectMapper objectMapper = objectMapper();
+    private final JsonMapper objectMapper = objectMapper();
 
     private MockMvc mockMvc;
 
@@ -86,7 +85,7 @@ class AccountSettingsControllerTest {
                 .standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler(problemFactory))
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
+                .setMessageConverters(new JacksonJsonHttpMessageConverter(objectMapper.rebuild()))
                 .build();
         authenticate();
     }
@@ -312,14 +311,12 @@ class AccountSettingsControllerTest {
     private JsonNode json(String raw) {
         try {
             return objectMapper.readTree(raw);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("测试数据不是合法 JSON", ex);
         }
     }
 
-    private static ObjectMapper objectMapper() {
-        Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-        new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer().customize(builder);
-        return builder.build();
+    private static JsonMapper objectMapper() {
+        return new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 }

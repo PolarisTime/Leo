@@ -1,6 +1,5 @@
 package com.leo.erp.common.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.cache.Cache;
@@ -10,6 +9,7 @@ import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.connection.RedisKeyCommands;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.ScanOptions;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
@@ -33,16 +33,16 @@ class CacheConfigTest {
         RedisConnectionFactory connectionFactory = mock(RedisConnectionFactory.class);
         RedisConnection connection = mock(RedisConnection.class);
         RedisKeyCommands keyCommands = mock(RedisKeyCommands.class);
-        byte[] cachedKey = "leo:cache:v4:project-options::leo:project:all:7".getBytes(StandardCharsets.UTF_8);
+        byte[] cachedKey = "leo:cache:v5:project-options::leo:project:all:7".getBytes(StandardCharsets.UTF_8);
         Cursor<byte[]> cursor = new ListCursor(List.of(cachedKey));
 
         when(connectionFactory.getConnection()).thenReturn(connection);
         when(connection.keyCommands()).thenReturn(keyCommands);
-        when(connection.scan(any(ScanOptions.class))).thenReturn(cursor);
+        when(keyCommands.scan(any(ScanOptions.class))).thenReturn(cursor);
 
         CacheConfig config = new CacheConfig();
         RedisCacheManager cacheManager = config.cacheManager(
-                connectionFactory, new ObjectMapper(), new RedisTuningProperties());
+                connectionFactory, new JsonMapper(), new RedisTuningProperties());
         cacheManager.afterPropertiesSet();
 
         Cache cache = cacheManager.getCache(CacheConfig.CACHE_PROJECT_OPTIONS);
@@ -50,11 +50,11 @@ class CacheConfigTest {
         cache.clear();
 
         ArgumentCaptor<ScanOptions> scanCaptor = ArgumentCaptor.forClass(ScanOptions.class);
-        verify(connection).scan(scanCaptor.capture());
+        verify(keyCommands).scan(scanCaptor.capture());
         assertThat(scanCaptor.getValue().getCount()).isEqualTo(CacheConfig.CACHE_CLEAR_SCAN_BATCH_SIZE);
         verify(connection, never()).keys(any(byte[].class));
         verify(keyCommands, never()).keys(any(byte[].class));
-        verify(connection).del(any(byte[][].class));
+        verify(keyCommands).del(any(byte[][].class));
     }
 
     private static final class ListCursor implements Cursor<byte[]> {

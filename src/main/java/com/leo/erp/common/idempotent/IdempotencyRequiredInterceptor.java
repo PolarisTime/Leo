@@ -47,7 +47,7 @@ public class IdempotencyRequiredInterceptor implements HandlerInterceptor {
         errorResponseWriter.write(
                 request,
                 response,
-                HttpStatus.UNPROCESSABLE_ENTITY,
+                HttpStatus.UNPROCESSABLE_CONTENT,
                 ErrorCode.BUSINESS_ERROR,
                 "缺少幂等键：该写操作必须携带请求头 " + HttpIdempotencyFilter.HEADER
         );

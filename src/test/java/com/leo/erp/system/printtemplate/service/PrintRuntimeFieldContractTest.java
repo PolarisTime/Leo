@@ -1,6 +1,6 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -40,7 +40,7 @@ class PrintRuntimeFieldContractTest {
     void salesOrderEnrichers_shouldExposeTotalChargeAmount() {
         assertThat(runtimeProperties.childObjects(runtimeProperties.enrichers("sales-order")))
                 .as("销售订单打印必须回填附加费用合计 totalChargeAmount")
-                .anySatisfy(rule -> assertThat(rule.path("targetField").asText())
+                .anySatisfy(rule -> assertThat(rule.path("targetField").asString())
                         .isEqualTo("totalChargeAmount"));
     }
 
@@ -48,7 +48,7 @@ class PrintRuntimeFieldContractTest {
     void salesOrderEnrichers_shouldExposeChargeItemsText() {
         assertThat(runtimeProperties.childObjects(runtimeProperties.enrichers("sales-order")))
                 .as("销售订单打印必须回填附加费用明细 chargeItemsText")
-                .anySatisfy(rule -> assertThat(rule.path("targetField").asText())
+                .anySatisfy(rule -> assertThat(rule.path("targetField").asString())
                         .isEqualTo("chargeItemsText"));
     }
 

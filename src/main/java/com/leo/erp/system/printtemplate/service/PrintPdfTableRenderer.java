@@ -1,6 +1,6 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.itextpdf.kernel.colors.Color;
 import com.itextpdf.kernel.colors.ColorConstants;
 import com.itextpdf.kernel.font.PdfFont;
@@ -358,7 +358,7 @@ public class PrintPdfTableRenderer {
         if (!lineAligns.isArray() || index >= lineAligns.size()) {
             return fallback;
         }
-        String value = lineAligns.path(index).asText("");
+        String value = lineAligns.path(index).asString("");
         return value.isBlank() ? fallback : drawing.alignment(value);
     }
 
@@ -544,7 +544,7 @@ public class PrintPdfTableRenderer {
             for (int index = 0; index < row.size(); index++) {
                 float cellWidth = index < widths.size() ? (float) widths.get(index).asDouble(80d) : 80f;
                 String cellValue = valueResolver.applyTemplate(
-                        row.get(index).asText(""),
+                        row.get(index).asString(""),
                         variables,
                         summaryConfig.path("formats"),
                         summaryConfig.path("defaults")
@@ -611,6 +611,6 @@ public class PrintPdfTableRenderer {
 
     private String text(JsonNode node, String field, String fallback) {
         JsonNode child = node.path(field);
-        return child.isMissingNode() || child.isNull() ? fallback : child.asText(fallback);
+        return child.isMissingNode() || child.isNull() ? fallback : child.asString(fallback);
     }
 }

@@ -1,6 +1,6 @@
 package com.leo.erp.auth.web.dto;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 
 /**
  * 单个设置分片的同步状态（v2）。

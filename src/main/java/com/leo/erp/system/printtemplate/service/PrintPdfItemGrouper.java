@@ -1,6 +1,6 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -100,7 +100,7 @@ public final class PrintPdfItemGrouper {
         }
         List<String> values = new ArrayList<>(node.size());
         for (JsonNode entry : node) {
-            String value = entry.asText("").trim();
+            String value = entry.asString("").trim();
             if (!value.isBlank()) {
                 values.add(value);
             }
@@ -120,7 +120,7 @@ public final class PrintPdfItemGrouper {
         JsonNode headerFields = grouping.path("headerFields");
         if (headerFields.isArray()) {
             for (JsonNode field : headerFields) {
-                String key = field.asText("").trim();
+                String key = field.asString("").trim();
                 if (!key.isBlank()) {
                     header.put(key, normalize(items.get(0).get(key)));
                 }
@@ -129,7 +129,7 @@ public final class PrintPdfItemGrouper {
 
         JsonNode totals = grouping.path("totals");
         if (totals.isObject()) {
-            totals.fields().forEachRemaining(entry -> {
+            totals.properties().forEach(entry -> {
                 JsonNode config = entry.getValue();
                 String source = text(config, "source", entry.getKey());
                 int scale = Math.max(0, config.path("scale").asInt(2));
@@ -188,6 +188,6 @@ public final class PrintPdfItemGrouper {
             return fallback;
         }
         JsonNode child = node.path(field);
-        return child.isTextual() ? child.asText() : fallback;
+        return child.isString() ? child.asString() : fallback;
     }
 }

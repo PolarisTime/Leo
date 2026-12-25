@@ -1,11 +1,9 @@
 package com.leo.erp.common.json;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.SerializerProvider;
 import com.leo.erp.common.support.StatusConstants;
-
-import java.io.IOException;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ValueSerializer;
 
 /**
  * 状态字段序列化器：把数据库/领域层的状态值统一输出为稳定英文 code。
@@ -15,10 +13,10 @@ import java.io.IOException;
  * {@code 成功} → {@code SUCCESS}），用于回滚环境、旧快照与非单据状态。未知值原样输出，
  * 避免把非状态文本误映射。空值输出 {@code null}。</p>
  */
-public class StatusCodeSerializer extends JsonSerializer<String> {
+public class StatusCodeSerializer extends ValueSerializer<String> {
 
     @Override
-    public void serialize(String value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
+    public void serialize(String value, JsonGenerator gen, SerializationContext serializers) {
         if (value == null) {
             gen.writeNull();
             return;

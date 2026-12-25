@@ -3,8 +3,8 @@ package com.leo.erp.market.supplierprice.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.collab.CollabSessionProperties;
 import com.leo.erp.common.collab.CollabTokenClaims;
 import com.leo.erp.common.collab.CollabTokenException;
@@ -63,14 +63,14 @@ class CollabTokenServiceTest {
 
         JsonNode header = OBJECT_MAPPER.readTree(
                 Base64.getUrlDecoder().decode(parts[0]));
-        assertThat(header.get("alg").asText()).isEqualTo("HS256");
-        assertThat(header.get("typ").asText()).isEqualTo("JWT");
+        assertThat(header.get("alg").asString()).isEqualTo("HS256");
+        assertThat(header.get("typ").asString()).isEqualTo("JWT");
 
         JsonNode payload = OBJECT_MAPPER.readTree(
                 Base64.getUrlDecoder().decode(parts[1]));
         // sub 必须是字符串：雪花 ID 用数字会丢精度，边车也是按字符串读的。
-        assertThat(payload.get("sub").isTextual()).isTrue();
-        assertThat(payload.get("sub").asText()).isEqualTo(String.valueOf(USER_ID));
+        assertThat(payload.get("sub").isString()).isTrue();
+        assertThat(payload.get("sub").asString()).isEqualTo(String.valueOf(USER_ID));
         assertThat(payload.get("exp").isNumber()).isTrue();
     }
 

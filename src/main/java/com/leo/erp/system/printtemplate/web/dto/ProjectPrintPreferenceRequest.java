@@ -2,7 +2,7 @@ package com.leo.erp.system.printtemplate.web.dto;
 
 import com.leo.erp.common.json.SnowflakeIdStringDeserializer;
 import com.leo.erp.common.validation.SnowflakeId;
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonDeserialize;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;

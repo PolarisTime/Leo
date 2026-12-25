@@ -1,12 +1,12 @@
 package com.leo.erp.common.json;
 
-import com.fasterxml.jackson.databind.BeanDescription;
-import com.fasterxml.jackson.databind.DeserializationConfig;
-import com.fasterxml.jackson.databind.deser.BeanDeserializerBuilder;
-import com.fasterxml.jackson.databind.deser.BeanDeserializerModifier;
-import com.fasterxml.jackson.databind.deser.SettableBeanProperty;
-import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.leo.erp.common.validation.SnowflakeId;
+import tools.jackson.databind.BeanDescription;
+import tools.jackson.databind.DeserializationConfig;
+import tools.jackson.databind.deser.BeanDeserializerBuilder;
+import tools.jackson.databind.deser.SettableBeanProperty;
+import tools.jackson.databind.deser.ValueDeserializerModifier;
+import tools.jackson.databind.module.SimpleModule;
 
 import java.util.Iterator;
 
@@ -17,7 +17,7 @@ import java.util.Iterator;
  * <p>背景：全局 {@code SnowflakeSafeLongDeserializer} 为了让历史客户端平滑迁移，仍接受
  * ≤ 2^53−1 的 JSON number；但 AGENTS 明确要求「新增 API 不得接受 JSON number 形式的雪花 ID」。
  * 逐字段写 {@code @JsonDeserialize(using = SnowflakeIdStringDeserializer.class)} 容易漏写，
- * 这里用 Jackson 官方扩展点 {@link BeanDeserializerModifier} 在 bean 反序列化器构建阶段
+ * 这里用 Jackson 官方扩展点 {@link ValueDeserializerModifier} 在 bean 反序列化器构建阶段
  * 按注解统一装配 {@link SnowflakeIdStringDeserializer}：</p>
  * <ul>
  *   <li>语义落在单一位置（一个模块），DTO 只需标注 {@code @SnowflakeId} 即同时获得
@@ -35,12 +35,14 @@ public class SnowflakeIdStrictModule extends SimpleModule {
         setDeserializerModifier(new SnowflakeIdStrictModifier());
     }
 
-    static class SnowflakeIdStrictModifier extends BeanDeserializerModifier {
+    static class SnowflakeIdStrictModifier extends ValueDeserializerModifier {
+
+        private static final long serialVersionUID = 1L;
 
         @Override
         public BeanDeserializerBuilder updateBuilder(
                 DeserializationConfig config,
-                BeanDescription beanDesc,
+                BeanDescription.Supplier beanDescRef,
                 BeanDeserializerBuilder builder
         ) {
             Iterator<SettableBeanProperty> properties = builder.getProperties();

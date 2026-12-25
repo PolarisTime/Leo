@@ -110,7 +110,7 @@ public class GlobalExceptionHandler {
         String message = validationMessage(errors, "请求参数校验失败");
         return failure(
                 request,
-                HttpStatus.UNPROCESSABLE_ENTITY,
+                HttpStatus.UNPROCESSABLE_CONTENT,
                 ErrorCode.VALIDATION_ERROR,
                 message,
                 errors
@@ -123,7 +123,7 @@ public class GlobalExceptionHandler {
         String message = validationMessage(errors, "请求参数绑定失败");
         return failure(
                 request,
-                HttpStatus.UNPROCESSABLE_ENTITY,
+                HttpStatus.UNPROCESSABLE_CONTENT,
                 ErrorCode.VALIDATION_ERROR,
                 message,
                 errors
@@ -145,7 +145,7 @@ public class GlobalExceptionHandler {
         String message = validationMessage(errors, "请求参数校验失败");
         return failure(
                 request,
-                HttpStatus.UNPROCESSABLE_ENTITY,
+                HttpStatus.UNPROCESSABLE_CONTENT,
                 ErrorCode.VALIDATION_ERROR,
                 message,
                 errors
@@ -238,7 +238,7 @@ public class GlobalExceptionHandler {
     ) {
         return failure(
                 request,
-                HttpStatus.PAYLOAD_TOO_LARGE,
+                HttpStatus.CONTENT_TOO_LARGE,
                 ErrorCode.PAYLOAD_TOO_LARGE,
                 "上传内容超过允许的大小"
         );
@@ -437,7 +437,7 @@ public class GlobalExceptionHandler {
         log.warn("数据完整性校验失败: {}", message);
         return failure(
                 request,
-                HttpStatus.UNPROCESSABLE_ENTITY,
+                HttpStatus.UNPROCESSABLE_CONTENT,
                 ErrorCode.VALIDATION_ERROR,
                 "字段长度或数值超出允许范围"
         );
@@ -515,22 +515,22 @@ public class GlobalExceptionHandler {
 
     private HttpStatus resolveStatus(ErrorCode errorCode) {
         if (errorCode == null) {
-            return HttpStatus.UNPROCESSABLE_ENTITY;
+            return HttpStatus.UNPROCESSABLE_CONTENT;
         }
         return switch (errorCode) {
-            case VALIDATION_ERROR -> HttpStatus.UNPROCESSABLE_ENTITY;
+            case VALIDATION_ERROR -> HttpStatus.UNPROCESSABLE_CONTENT;
             case UNAUTHORIZED, SESSION_EVICTED -> HttpStatus.UNAUTHORIZED;
             case FORBIDDEN -> HttpStatus.FORBIDDEN;
             case NOT_FOUND -> HttpStatus.NOT_FOUND;
             case METHOD_NOT_ALLOWED -> HttpStatus.METHOD_NOT_ALLOWED;
             case NOT_ACCEPTABLE -> HttpStatus.NOT_ACCEPTABLE;
-            case PAYLOAD_TOO_LARGE -> HttpStatus.PAYLOAD_TOO_LARGE;
+            case PAYLOAD_TOO_LARGE -> HttpStatus.CONTENT_TOO_LARGE;
             case UNSUPPORTED_MEDIA_TYPE -> HttpStatus.UNSUPPORTED_MEDIA_TYPE;
             case CONCURRENT_MODIFICATION, REFRESH_TOKEN_REUSE_CONFLICT, IDEMPOTENCY_CONFLICT,
                     COLLAB_ACTIVE -> HttpStatus.CONFLICT;
             case PRECONDITION_FAILED -> HttpStatus.PRECONDITION_FAILED;
             case PRECONDITION_REQUIRED -> HttpStatus.PRECONDITION_REQUIRED;
-            case BUSINESS_ERROR -> HttpStatus.UNPROCESSABLE_ENTITY;
+            case BUSINESS_ERROR -> HttpStatus.UNPROCESSABLE_CONTENT;
             case TOO_MANY_REQUESTS -> HttpStatus.TOO_MANY_REQUESTS;
             case SERVICE_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
             case INTERNAL_ERROR -> HttpStatus.INTERNAL_SERVER_ERROR;

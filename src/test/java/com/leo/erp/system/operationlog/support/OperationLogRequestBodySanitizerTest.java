@@ -1,11 +1,11 @@
 package com.leo.erp.system.operationlog.support;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.Test;
 import jakarta.servlet.http.HttpServletRequestWrapper;
+import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.util.ContentCachingRequestWrapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -29,7 +29,7 @@ class OperationLogRequestBodySanitizerTest {
         MockHttpServletRequest request = new MockHttpServletRequest(method, "/api/v2.0/materials");
         request.setContentType(contentType);
         request.setContent(body.getBytes(StandardCharsets.UTF_8));
-        ContentCachingRequestWrapper wrapper = new ContentCachingRequestWrapper(request);
+        ContentCachingRequestWrapper wrapper = new ContentCachingRequestWrapper(request, 0);
         wrapper.getInputStream().readAllBytes();
         return wrapper;
     }
@@ -45,10 +45,10 @@ class OperationLogRequestBodySanitizerTest {
         assertThat(sanitized).isNotNull();
         JsonNode node = objectMapper.readTree(sanitized);
 
-        assertThat(node.get("password").asText()).isEqualTo("***");
-        assertThat(node.at("/nested/accessToken").asText()).isEqualTo("***");
+        assertThat(node.get("password").asString()).isEqualTo("***");
+        assertThat(node.at("/nested/accessToken").asString()).isEqualTo("***");
         assertThat(node.at("/nested/keep").asInt()).isEqualTo(1);
-        assertThat(node.at("/list/0/refreshToken").asText()).isEqualTo("***");
+        assertThat(node.at("/list/0/refreshToken").asString()).isEqualTo("***");
         assertThat(node.at("/list/0/price").asInt()).isEqualTo(3280);
         assertThat(sanitized).doesNotContain("secret-value").doesNotContain("tok-1").doesNotContain("tok-2");
     }
@@ -62,7 +62,7 @@ class OperationLogRequestBodySanitizerTest {
     @Test
     void wrapsNonJsonBodyAsRaw() throws IOException {
         String sanitized = sanitizer.sanitize(wrapper("POST", "price=3280&password=x", "text/plain"));
-        assertThat(objectMapper.readTree(sanitized).get("raw").asText()).contains("price=3280");
+        assertThat(objectMapper.readTree(sanitized).get("raw").asString()).contains("price=3280");
     }
 
     @Test
@@ -84,7 +84,7 @@ class OperationLogRequestBodySanitizerTest {
 
         assertThat(sanitized).isNotNull();
         JsonNode node = objectMapper.readTree(sanitized);
-        assertThat(node.get("password").asText()).isEqualTo("***");
+        assertThat(node.get("password").asString()).isEqualTo("***");
         assertThat(node.get("keep").asInt()).isEqualTo(1);
     }
 
@@ -99,14 +99,14 @@ class OperationLogRequestBodySanitizerTest {
         String changeBody = "{\"currentPassword\":\"OldPass!234\",\"newPassword\":\"NewPass!567\"}";
         String changeSanitized = sanitizer.sanitize(wrapper("PUT", changeBody, "application/json"));
         JsonNode changeNode = objectMapper.readTree(changeSanitized);
-        assertThat(changeNode.get("currentPassword").asText()).isEqualTo("***");
-        assertThat(changeNode.get("newPassword").asText()).isEqualTo("***");
+        assertThat(changeNode.get("currentPassword").asString()).isEqualTo("***");
+        assertThat(changeNode.get("newPassword").asString()).isEqualTo("***");
         assertThat(changeSanitized).doesNotContain("OldPass!234").doesNotContain("NewPass!567");
 
         String resetBody = "{\"newPassword\":\"ResetPass!890\"}";
         String resetSanitized = sanitizer.sanitize(wrapper("POST", resetBody, "application/json"));
         JsonNode resetNode = objectMapper.readTree(resetSanitized);
-        assertThat(resetNode.get("newPassword").asText()).isEqualTo("***");
+        assertThat(resetNode.get("newPassword").asString()).isEqualTo("***");
         assertThat(resetSanitized).doesNotContain("ResetPass!890");
     }
 
@@ -146,32 +146,32 @@ class OperationLogRequestBodySanitizerTest {
         assertThat(sanitized).isNotNull();
         JsonNode node = objectMapper.readTree(sanitized);
 
-        assertThat(node.get("old_password").asText()).isEqualTo("***");
-        assertThat(node.get("confirm-password").asText()).isEqualTo("***");
-        assertThat(node.get("userPasswd").asText()).isEqualTo("***");
-        assertThat(node.get("pwd").asText()).isEqualTo("***");
-        assertThat(node.get("jwt_secret").asText()).isEqualTo("***");
-        assertThat(node.get("sessionToken").asText()).isEqualTo("***");
-        assertThat(node.get("api_key").asText()).isEqualTo("***");
-        assertThat(node.get("x-api-key").asText()).isEqualTo("***");
-        assertThat(node.get("sessionCookie").asText()).isEqualTo("***");
-        assertThat(node.get("clientCredential").asText()).isEqualTo("***");
-        assertThat(node.get("private_key").asText()).isEqualTo("***");
-        assertThat(node.get("rsaPrivateKey").asText()).isEqualTo("***");
-        assertThat(node.get("authorization").asText()).isEqualTo("***");
-        assertThat(node.get("auth").asText()).isEqualTo("***");
-        assertThat(node.at("/nested/currentPassword").asText()).isEqualTo("***");
-        assertThat(node.at("/nested/items/0/newPassword").asText()).isEqualTo("***");
-        assertThat(node.at("/nested/items/0/apiKey").asText()).isEqualTo("***");
-        assertThat(node.at("/nested/items/0/orderNo").asText()).isEqualTo("SO-001");
+        assertThat(node.get("old_password").asString()).isEqualTo("***");
+        assertThat(node.get("confirm-password").asString()).isEqualTo("***");
+        assertThat(node.get("userPasswd").asString()).isEqualTo("***");
+        assertThat(node.get("pwd").asString()).isEqualTo("***");
+        assertThat(node.get("jwt_secret").asString()).isEqualTo("***");
+        assertThat(node.get("sessionToken").asString()).isEqualTo("***");
+        assertThat(node.get("api_key").asString()).isEqualTo("***");
+        assertThat(node.get("x-api-key").asString()).isEqualTo("***");
+        assertThat(node.get("sessionCookie").asString()).isEqualTo("***");
+        assertThat(node.get("clientCredential").asString()).isEqualTo("***");
+        assertThat(node.get("private_key").asString()).isEqualTo("***");
+        assertThat(node.get("rsaPrivateKey").asString()).isEqualTo("***");
+        assertThat(node.get("authorization").asString()).isEqualTo("***");
+        assertThat(node.get("auth").asString()).isEqualTo("***");
+        assertThat(node.at("/nested/currentPassword").asString()).isEqualTo("***");
+        assertThat(node.at("/nested/items/0/newPassword").asString()).isEqualTo("***");
+        assertThat(node.at("/nested/items/0/apiKey").asString()).isEqualTo("***");
+        assertThat(node.at("/nested/items/0/orderNo").asString()).isEqualTo("SO-001");
 
         // 非敏感业务键保持明文
-        assertThat(node.get("loginName").asText()).isEqualTo("alice");
-        assertThat(node.get("userName").asText()).isEqualTo("Alice");
-        assertThat(node.get("authType").asText()).isEqualTo("WEB");
-        assertThat(node.get("author").asText()).isEqualTo("bob");
-        assertThat(node.get("keyword").asText()).isEqualTo("rebar");
-        assertThat(node.get("publicKey").asText()).isEqualTo("pub-123");
+        assertThat(node.get("loginName").asString()).isEqualTo("alice");
+        assertThat(node.get("userName").asString()).isEqualTo("Alice");
+        assertThat(node.get("authType").asString()).isEqualTo("WEB");
+        assertThat(node.get("author").asString()).isEqualTo("bob");
+        assertThat(node.get("keyword").asString()).isEqualTo("rebar");
+        assertThat(node.get("publicKey").asString()).isEqualTo("pub-123");
         assertThat(node.get("price").asInt()).isEqualTo(3500);
 
         assertThat(sanitized)

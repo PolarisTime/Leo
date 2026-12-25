@@ -1,6 +1,6 @@
 package com.leo.erp.security.rbac;
 
-import com.fasterxml.jackson.core.type.TypeReference;
+import tools.jackson.core.type.TypeReference;
 import com.leo.erp.common.config.RedisTuningProperties;
 import com.leo.erp.common.support.AfterCommitExecutor;
 import com.leo.erp.common.support.RedisJsonCacheSupport;

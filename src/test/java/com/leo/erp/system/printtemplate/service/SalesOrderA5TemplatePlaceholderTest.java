@@ -1,6 +1,6 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 
@@ -89,7 +89,7 @@ class SalesOrderA5TemplatePlaceholderTest {
         var adaptiveFields = properties.childObjects(
                 properties.topLevelFields().path("adaptiveFields"));
         var projectName = adaptiveFields.stream()
-                .filter(field -> "projectName".equals(field.path("sourceField").asText()))
+                .filter(field -> "projectName".equals(field.path("sourceField").asString()))
                 .findFirst()
                 .orElseThrow();
 

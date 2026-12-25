@@ -1,7 +1,5 @@
 package com.leo.erp.market.supplierprice.web;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leo.erp.common.api.ApiProblemFactory;
 import com.leo.erp.common.config.JacksonConfig;
 import com.leo.erp.common.error.BusinessException;
@@ -20,16 +18,16 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -67,7 +65,7 @@ class SupplierBasePriceRuleControllerTest {
     @Mock
     private SupplierBasePriceRuleService service;
 
-    private final ObjectMapper objectMapper = objectMapper();
+    private final JsonMapper objectMapper = objectMapper();
 
     @Test
     /** 响应字段名/类型冻结: supplierId 字符串、version number、base 定位键三字段、items.delta 为数字。 */
@@ -82,9 +80,9 @@ class SupplierBasePriceRuleControllerTest {
 
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
         assertThat(fieldNames(body)).containsExactlyInAnyOrderElementsOf(RESPONSE_FIELDS);
-        assertThat(body.get("supplierId").isTextual()).isTrue();
-        assertThat(body.get("supplierId").asText()).isEqualTo(String.valueOf(SUPPLIER_ID));
-        assertThat(body.get("brandName").asText()).isEqualTo("中天");
+        assertThat(body.get("supplierId").isString()).isTrue();
+        assertThat(body.get("supplierId").asString()).isEqualTo(String.valueOf(SUPPLIER_ID));
+        assertThat(body.get("brandName").asString()).isEqualTo("中天");
         assertThat(body.get("version").isNumber()).isTrue();
         assertThat(body.get("version").asLong()).isEqualTo(2L);
         assertThat(fieldNames(body.get("base"))).containsExactlyInAnyOrderElementsOf(PRODUCT_KEY_FIELDS);
@@ -135,7 +133,7 @@ class SupplierBasePriceRuleControllerTest {
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
         assertThat(body.get("version").isNumber()).isTrue();
         assertThat(body.get("version").asLong()).isEqualTo(3L);
-        assertThat(body.get("supplierId").asText()).isEqualTo(String.valueOf(SUPPLIER_ID));
+        assertThat(body.get("supplierId").asString()).isEqualTo(String.valueOf(SUPPLIER_ID));
 
         ArgumentCaptor<SupplierBasePriceRuleRequest> captor =
                 ArgumentCaptor.forClass(SupplierBasePriceRuleRequest.class);
@@ -269,14 +267,12 @@ class SupplierBasePriceRuleControllerTest {
         return MockMvcBuilders
                 .standaloneSetup(new SupplierBasePriceRuleController(service, properties))
                 .setControllerAdvice(new GlobalExceptionHandler(new ApiProblemFactory("Asia/Shanghai")))
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
+                .setMessageConverters(new JacksonJsonHttpMessageConverter(objectMapper.rebuild()))
                 .build();
     }
 
-    private static ObjectMapper objectMapper() {
-        Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-        new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer().customize(builder);
-        return builder.build();
+    private static JsonMapper objectMapper() {
+        return new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     private String requestBody() {
@@ -302,9 +298,6 @@ class SupplierBasePriceRuleControllerTest {
     }
 
     private List<String> fieldNames(JsonNode node) {
-        List<String> names = new ArrayList<>();
-        Iterator<String> iterator = node.fieldNames();
-        iterator.forEachRemaining(names::add);
-        return names;
+        return new ArrayList<>(node.propertyNames());
     }
 }

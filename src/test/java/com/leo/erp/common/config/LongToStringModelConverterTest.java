@@ -6,12 +6,16 @@ import com.leo.erp.sales.contract.web.dto.SalesContractResponse;
 import io.swagger.v3.core.converter.AnnotatedType;
 import io.swagger.v3.core.converter.ModelConverters;
 import io.swagger.v3.core.converter.ResolvedSchema;
+import io.swagger.v3.core.util.Json31;
+import io.swagger.v3.oas.models.media.JsonSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -170,6 +174,72 @@ class LongToStringModelConverterTest {
         assertThat(customerId.getType()).isEqualTo("string");
         assertThat(customerId.getPattern()).isEqualTo("^[1-9]\\d{0,18}$");
         assertThat(customerId.getExample()).isEqualTo("1234567890123456789");
+    }
+
+    /**
+     * SpringDoc 3.x 默认输出 OpenAPI 3.1（{@code ModelConverters(true)} + {@code Json31}）：
+     * 3.1 序列化只读取 {@code schema.getTypes()} 而忽略 {@code schema.getType()}，且 {@code JsonSchema.setExample}
+     * 会依据 {@code types} 把纯数字字符串转成 {@code Long}。此处直接校验 3.1 线协议 JSON 契约。
+     */
+    @Test
+    void openApi31SerializesLongAsStringAndKeepsStringExample() {
+        ModelConverters oas31Converters = new ModelConverters(true);
+        oas31Converters.addConverter(new LongToStringModelConverter());
+
+        Schema<?> contractSchema = oas31Converters
+                .readAllAsResolvedSchema(new AnnotatedType(SalesContractResponse.class)).schema;
+        JsonNode contractJson = Json31.mapper().valueToTree(contractSchema);
+        JsonNode idNode = contractJson.path("properties").path("id");
+        assertThat(idNode.path("type").asString()).isEqualTo("string");
+        assertThat(idNode.path("format").asString()).isEqualTo("int64");
+
+        Schema<?> requestSchema = oas31Converters
+                .readAllAsResolvedSchema(new AnnotatedType(com.leo.erp.sales.order.web.dto.SalesOrderRequest.class))
+                .schema;
+        JsonNode requestJson = Json31.mapper().valueToTree(requestSchema);
+        JsonNode customerIdNode = requestJson.path("properties").path("customerId");
+        assertThat(customerIdNode.path("type").asString()).isEqualTo("string");
+        assertThat(customerIdNode.path("format").asString()).isEqualTo("int64");
+        assertThat(customerIdNode.path("pattern").asString()).isEqualTo("^[1-9]\\d{0,18}$");
+        assertThat(customerIdNode.path("example").isString()).isTrue();
+        assertThat(customerIdNode.path("example").asString()).isEqualTo("1234567890123456789");
+
+        Schema<?> coverageSchema = oas31Converters
+                .readAllAsResolvedSchema(new AnnotatedType(LongCoverageSample.class)).schema;
+        JsonNode coverageJson = Json31.mapper().valueToTree(coverageSchema);
+        assertThat(coverageJson.path("properties").path("idList").path("items").path("type").asString())
+                .isEqualTo("string");
+        assertThat(coverageJson.path("properties").path("count").path("type").asString())
+                .isEqualTo("integer");
+        assertThat(coverageJson.path("properties").path("amount").path("type").asString())
+                .isEqualTo("number");
+        assertThat(coverageJson.path("properties").path("flag").path("type").asString())
+                .isEqualTo("boolean");
+    }
+
+    @Test
+    void openApi31NullableLongPreservesNullTypeAndStringifiesNumericExample() {
+        LongToStringModelConverter converter = new LongToStringModelConverter();
+        JsonSchema integerNullable = new JsonSchema();
+        integerNullable.setTypes(new LinkedHashSet<>(List.of("integer", "null")));
+        integerNullable.setFormat("int64");
+        integerNullable.setExample(1234567890123456789L);
+
+        Schema<?> resolved = converter.resolve(
+                new AnnotatedType(Long.class),
+                null,
+                List.<io.swagger.v3.core.converter.ModelConverter>of((t, ctx, chain) -> integerNullable).iterator()
+        );
+
+        assertThat(resolved.getType()).isEqualTo("string");
+        assertThat(resolved.getTypes()).containsExactly("string", "null");
+        assertThat(resolved.getExample()).isEqualTo("1234567890123456789");
+
+        JsonNode json = Json31.mapper().valueToTree(resolved);
+        assertThat(json.path("type").isArray()).isTrue();
+        assertThat(json.path("type").get(0).asString()).isEqualTo("string");
+        assertThat(json.path("type").get(1).asString()).isEqualTo("null");
+        assertThat(json.path("example").isString()).isTrue();
     }
 
     record SnowflakeAnnotatedSample(

@@ -6,7 +6,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.auth.api.AccountQuery;
 import com.leo.erp.common.collab.CollabCursorColors;
 import com.leo.erp.common.collab.CollabSessionIssuer;

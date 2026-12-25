@@ -1,6 +1,6 @@
 package com.leo.erp.market.supplierprice.web.dto;
 
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonDeserialize;
 import com.leo.erp.common.json.SnowflakeIdStringDeserializer;
 import com.leo.erp.common.validation.SnowflakeId;
 import jakarta.validation.Valid;

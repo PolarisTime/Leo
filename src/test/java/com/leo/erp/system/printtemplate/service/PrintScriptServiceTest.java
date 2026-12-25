@@ -170,7 +170,7 @@ class PrintScriptServiceTest {
 
         org.springframework.jdbc.core.JdbcTemplate jdbc = org.mockito.Mockito.mock(
                 org.springframework.jdbc.core.JdbcTemplate.class);
-        PrintRuntimeProperties realRuntime = new PrintRuntimeProperties(new com.fasterxml.jackson.databind.ObjectMapper());
+        PrintRuntimeProperties realRuntime = new PrintRuntimeProperties(new tools.jackson.databind.ObjectMapper());
         PrintRecordFieldFormatter formatter = new PrintRecordFieldFormatter(realRuntime);
         PrintRecordEnricher realEnricher = new PrintRecordEnricher(jdbc, formatter, realRuntime);
         PrintChargeRowPreparer realChargePreparer = new PrintChargeRowPreparer(jdbc);

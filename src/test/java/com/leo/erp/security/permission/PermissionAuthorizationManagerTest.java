@@ -10,7 +10,7 @@ import java.util.function.Supplier;
 import org.aopalliance.intercept.MethodInvocation;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationResult;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
@@ -25,21 +25,21 @@ class PermissionAuthorizationManagerTest {
 
     @Test
     void check_shouldAllowUnannotatedMethod() throws Exception {
-        AuthorizationDecision decision = authorize(null, method(Guarded.class, "open"));
+        AuthorizationResult decision = authorize(null, method(Guarded.class, "open"));
 
         assertThat(decision.isGranted()).isTrue();
     }
 
     @Test
     void check_shouldDenyWhenUnauthenticated() throws Exception {
-        AuthorizationDecision decision = authorize(null, method(Guarded.class, "write"));
+        AuthorizationResult decision = authorize(null, method(Guarded.class, "write"));
 
         assertThat(decision.isGranted()).isFalse();
     }
 
     @Test
     void check_shouldDenyWhenAuthorityMissing() throws Exception {
-        AuthorizationDecision decision = authorize(
+        AuthorizationResult decision = authorize(
                 authentication(PermissionCodes.SALES_RETURNS_READ),
                 method(Guarded.class, "write"));
 
@@ -48,7 +48,7 @@ class PermissionAuthorizationManagerTest {
 
     @Test
     void check_shouldAllowWhenAuthorityPresent() throws Exception {
-        AuthorizationDecision decision = authorize(
+        AuthorizationResult decision = authorize(
                 authentication(PermissionCodes.SALES_RETURNS_UPDATE),
                 method(Guarded.class, "write"));
 
@@ -57,7 +57,7 @@ class PermissionAuthorizationManagerTest {
 
     @Test
     void check_shouldAllowWhenAnyOfMultipleRequiredPresent() throws Exception {
-        AuthorizationDecision decision = authorize(
+        AuthorizationResult decision = authorize(
                 authentication(PermissionCodes.MATERIALS_UPDATE),
                 method(Guarded.class, "either"));
 
@@ -66,7 +66,7 @@ class PermissionAuthorizationManagerTest {
 
     @Test
     void check_shouldAllowWildcardAuthority() throws Exception {
-        AuthorizationDecision decision = authorize(
+        AuthorizationResult decision = authorize(
                 authentication(PermissionCodes.WILDCARD),
                 method(Guarded.class, "write"));
 
@@ -75,7 +75,7 @@ class PermissionAuthorizationManagerTest {
 
     @Test
     void check_shouldAllowResourceWildcardForAnyActionOfSameResource() throws Exception {
-        AuthorizationDecision decision = authorize(
+        AuthorizationResult decision = authorize(
                 authentication(PermissionCodes.ofResourceWildcard("sales-returns")),
                 method(Guarded.class, "write"));
 
@@ -84,7 +84,7 @@ class PermissionAuthorizationManagerTest {
 
     @Test
     void check_shouldAllowResourceWildcardForFieldLevelPermission() throws Exception {
-        AuthorizationDecision decision = authorize(
+        AuthorizationResult decision = authorize(
                 authentication(PermissionCodes.ofResourceWildcard("inventory")),
                 method(Guarded.class, "fieldLevel"));
 
@@ -93,7 +93,7 @@ class PermissionAuthorizationManagerTest {
 
     @Test
     void check_shouldDenyResourceWildcardOfAnotherResource() throws Exception {
-        AuthorizationDecision decision = authorize(
+        AuthorizationResult decision = authorize(
                 authentication(PermissionCodes.ofResourceWildcard("materials")),
                 method(Guarded.class, "write"));
 
@@ -102,7 +102,7 @@ class PermissionAuthorizationManagerTest {
 
     @Test
     void check_shouldDenyFineGrainedAuthorityWhenResourceWildcardRequired() throws Exception {
-        AuthorizationDecision decision = authorize(
+        AuthorizationResult decision = authorize(
                 authentication(PermissionCodes.SALES_RETURNS_READ),
                 method(Guarded.class, "resourceWildcardOnly"));
 
@@ -115,17 +115,17 @@ class PermissionAuthorizationManagerTest {
         when(invocation.getMethod()).thenReturn(method(AdminGuarded.class, "manage"));
         when(invocation.getThis()).thenReturn(new AdminGuarded());
 
-        AuthorizationDecision decision = manager.check(
+        AuthorizationResult decision = manager.authorize(
                 () -> authentication(PermissionCodes.SYSTEM_ADMIN), invocation);
 
         assertThat(decision.isGranted()).isTrue();
     }
 
-    private AuthorizationDecision authorize(Authentication authentication, Method method) {
+    private AuthorizationResult authorize(Authentication authentication, Method method) {
         MethodInvocation invocation = mock(MethodInvocation.class);
         when(invocation.getMethod()).thenReturn(method);
         Supplier<Authentication> supplier = () -> authentication;
-        return manager.check(supplier, invocation);
+        return manager.authorize(supplier, invocation);
     }
 
     private Authentication authentication(String... authorities) {

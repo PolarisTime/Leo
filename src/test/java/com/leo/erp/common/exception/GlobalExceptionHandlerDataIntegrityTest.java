@@ -76,7 +76,7 @@ class GlobalExceptionHandlerDataIntegrityTest {
         ResponseEntity<?> response = handler.handleDataIntegrityViolation(
                 new DataIntegrityViolationException("could not execute statement", cause), request());
 
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
         ProblemDetail problem = problemOf(response);
         assertThat(problem.getProperties().get("code")).isEqualTo(ErrorCode.VALIDATION_ERROR.getCode());
         assertThat(problem.getDetail()).contains("字段长度或数值超出允许范围");

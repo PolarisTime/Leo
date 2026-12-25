@@ -1,8 +1,8 @@
 package com.leo.erp.master.project.domain;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -59,7 +59,7 @@ public final class QuoteBrandCategories {
         }
         try {
             return MAPPER.writeValueAsString(cleaned);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("序列化项目品牌品种配置失败", ex);
         }
     }
@@ -89,7 +89,7 @@ public final class QuoteBrandCategories {
                 cleaned.put(brand, values);
             }
             return cleaned.isEmpty() ? Map.of() : Map.copyOf(cleaned);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             log.warn("解析项目品牌品种配置失败，按空配置处理: {}", raw, ex);
             return Map.of();
         }

@@ -1,6 +1,6 @@
 package com.leo.erp.system.operationlog.web.dto;
 
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 import com.leo.erp.common.json.NumericLongSerializer;
 
 import java.time.LocalDate;

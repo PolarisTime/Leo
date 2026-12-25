@@ -3,8 +3,9 @@ package com.leo.erp.attachment.service;
 import com.leo.erp.attachment.support.AttachmentStorageTypes;
 import com.leo.erp.attachment.support.AttachmentCryptoConstants;
 import com.leo.erp.attachment.support.AttachmentMediaTypes;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 import com.leo.erp.attachment.api.AttachmentManifestArchive;
 import com.leo.erp.attachment.api.AttachmentManifestExporter;
 import com.leo.erp.attachment.api.AttachmentManifestExportResult;
@@ -174,7 +175,7 @@ public class AttachmentManifestExportService implements AttachmentManifestExport
         }
         try {
             return objectMapper.writeValueAsString(node);
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "附件恢复清单序列化失败");
         }
     }

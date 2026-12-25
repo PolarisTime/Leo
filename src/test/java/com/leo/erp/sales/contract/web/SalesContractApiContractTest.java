@@ -1,7 +1,5 @@
 package com.leo.erp.sales.contract.web;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leo.erp.common.api.ApiProblemFactory;
 import com.leo.erp.common.config.JacksonConfig;
 import com.leo.erp.common.error.BusinessException;
@@ -21,17 +19,17 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -80,13 +78,11 @@ class SalesContractApiContractTest {
     @Mock
     private SalesOrderContractCheckService checkService;
 
-    private ObjectMapper objectMapper;
+    private JsonMapper objectMapper;
 
     @BeforeEach
     void setUp() {
-        Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-        new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer().customize(builder);
-        objectMapper = builder.build();
+        objectMapper = new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     private MockMvc mockMvc(boolean requireResourceVersion) {
@@ -98,7 +94,7 @@ class SalesContractApiContractTest {
                         new SalesOrderContractCheckController(checkService))
                 .setCustomArgumentResolvers(new PageQueryArgumentResolver(() -> 20))
                 .setControllerAdvice(new GlobalExceptionHandler(new ApiProblemFactory("Asia/Shanghai")))
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
+                .setMessageConverters(new JacksonJsonHttpMessageConverter(objectMapper.rebuild()))
                 .build();
     }
 
@@ -131,17 +127,17 @@ class SalesContractApiContractTest {
 
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
         assertThat(fieldNames(body)).containsExactlyInAnyOrderElementsOf(CONTRACT_FIELDS);
-        assertThat(body.get("id").isTextual()).isTrue();
-        assertThat(body.get("customerId").isTextual()).isTrue();
-        assertThat(body.get("projectId").isTextual()).isTrue();
-        assertThat(body.get("version").isTextual()).isTrue();
+        assertThat(body.get("id").isString()).isTrue();
+        assertThat(body.get("customerId").isString()).isTrue();
+        assertThat(body.get("projectId").isString()).isTrue();
+        assertThat(body.get("version").isString()).isTrue();
         assertThat(body.get("totalAmount").isNumber()).isTrue();
-        assertThat(body.get("id").asText()).isEqualTo(String.valueOf(CONTRACT_ID));
-        assertThat(body.get("customerId").asText()).isEqualTo(String.valueOf(CUSTOMER_ID));
-        assertThat(body.get("projectId").asText()).isEqualTo(String.valueOf(PROJECT_ID));
-        assertThat(body.get("version").asText()).isEqualTo("3");
+        assertThat(body.get("id").asString()).isEqualTo(String.valueOf(CONTRACT_ID));
+        assertThat(body.get("customerId").asString()).isEqualTo(String.valueOf(CUSTOMER_ID));
+        assertThat(body.get("projectId").asString()).isEqualTo(String.valueOf(PROJECT_ID));
+        assertThat(body.get("version").asString()).isEqualTo("3");
         assertThat(body.get("totalAmount").decimalValue()).isEqualByComparingTo("100.00");
-        assertThat(body.get("status").asText()).isEqualTo("CONTRACT_REVIEWED");
+        assertThat(body.get("status").asString()).isEqualTo("CONTRACT_REVIEWED");
     }
 
     @Test
@@ -158,8 +154,8 @@ class SalesContractApiContractTest {
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
         assertThat(fieldNames(body)).containsExactlyInAnyOrderElementsOf(
                 List.of("content", "totalElements", "totalPages", "currentPage", "pageSize", "hasMore"));
-        assertThat(body.get("content").get(0).get("id").isTextual()).isTrue();
-        assertThat(body.get("content").get(0).get("id").asText()).isEqualTo(String.valueOf(CONTRACT_ID));
+        assertThat(body.get("content").get(0).get("id").isString()).isTrue();
+        assertThat(body.get("content").get(0).get("id").asString()).isEqualTo(String.valueOf(CONTRACT_ID));
     }
 
     @Test
@@ -276,9 +272,6 @@ class SalesContractApiContractTest {
     }
 
     private List<String> fieldNames(JsonNode node) {
-        List<String> names = new ArrayList<>();
-        Iterator<String> iterator = node.fieldNames();
-        iterator.forEachRemaining(names::add);
-        return names;
+        return new ArrayList<>(node.propertyNames());
     }
 }

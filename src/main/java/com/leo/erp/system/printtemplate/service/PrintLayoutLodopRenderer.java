@@ -1,19 +1,18 @@
 package com.leo.erp.system.printtemplate.service;
 
 import com.leo.erp.system.printtemplate.support.PrintPlaceholders;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
 import com.leo.erp.common.support.PrecisionConstants;
 import org.springframework.stereotype.Component;
 
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -39,7 +38,7 @@ public class PrintLayoutLodopRenderer {
         try {
             JsonNode root = objectMapper.readTree(templateHtml);
             return root != null && root.path("table").isObject();
-        } catch (IOException ignored) {
+        } catch (JacksonException ignored) {
             return false;
         }
     }
@@ -63,15 +62,13 @@ public class PrintLayoutLodopRenderer {
             nextTop = renderSummary(script, root.path("summary"), root.path("table"), variables, nextTop);
             renderClauses(script, root.path("clauses"), root.path("table"), nextTop);
             return script.toString();
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "套打布局配置不是合法 JSON");
         }
     }
 
     private void renderFields(StringBuilder script, JsonNode fields, Map<String, String> data) {
-        Iterator<Map.Entry<String, JsonNode>> iterator = fields.fields();
-        while (iterator.hasNext()) {
-            Map.Entry<String, JsonNode> entry = iterator.next();
+        for (Map.Entry<String, JsonNode> entry : fields.properties()) {
             JsonNode field = entry.getValue();
             String value = formatValue(resolveValue(data, field.path("source"), entry.getKey()), text(field, "format", ""));
             if (value.isBlank() || !hasBox(field)) {
@@ -219,14 +216,14 @@ public class PrintLayoutLodopRenderer {
     private String resolveValue(Map<String, String> data, JsonNode source, String fallbackKey) {
         if (source.isArray()) {
             for (JsonNode key : source) {
-                String value = data.get(key.asText(""));
+                String value = data.get(key.asString(""));
                 if (value != null && !value.isBlank()) {
                     return value;
                 }
             }
             return "";
         }
-        String key = source.isTextual() ? source.asText() : fallbackKey;
+        String key = source.isString() ? source.asString() : fallbackKey;
         return data.getOrDefault(key, "");
     }
 
@@ -326,8 +323,9 @@ public class PrintLayoutLodopRenderer {
         List<String> result = new ArrayList<>();
         if (node.isArray()) {
             for (JsonNode item : node) {
-                if (!item.asText("").isBlank()) {
-                    result.add(item.asText());
+                String value = item.asString("");
+                if (!value.isBlank()) {
+                    result.add(value);
                 }
             }
         }
@@ -336,7 +334,7 @@ public class PrintLayoutLodopRenderer {
 
     private String text(JsonNode node, String field, String fallback) {
         JsonNode child = node.path(field);
-        return child.isMissingNode() || child.isNull() ? fallback : child.asText(fallback);
+        return child.isMissingNode() || child.isNull() ? fallback : child.asString(fallback);
     }
 
     private float number(JsonNode node, String field, float fallback) {
@@ -361,7 +359,7 @@ public class PrintLayoutLodopRenderer {
     private String jsString(String value) {
         try {
             return objectMapper.writeValueAsString(value == null ? "" : value);
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             return "\"\"";
         }
     }

@@ -1,7 +1,8 @@
 package com.leo.erp.sales.order.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.leo.erp.common.config.JacksonConfig;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -11,9 +12,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class SalesOrderPrintXlsxOptionsTest {
 
+    private final ObjectMapper objectMapper = new JacksonConfig("Asia/Shanghai").createJsonMapper();
+
     @Test
     void jsonShouldDeserializeSplitItemIdsAndNormalizeValues() throws Exception {
-        SalesOrderPrintXlsxOptions options = new ObjectMapper().readValue(
+        SalesOrderPrintXlsxOptions options = objectMapper.readValue(
                 """
                 {"splitPieceCount":25,"splitItemIds":["1"," 2 ","1",""]}
                 """,
@@ -25,7 +28,7 @@ class SalesOrderPrintXlsxOptionsTest {
 
     @Test
     void jsonShouldKeepSplitItemIdsNullWhenAbsent() throws Exception {
-        SalesOrderPrintXlsxOptions options = new ObjectMapper().readValue(
+        SalesOrderPrintXlsxOptions options = objectMapper.readValue(
                 """
                 {"splitPieceCount":25}
                 """,
@@ -36,7 +39,7 @@ class SalesOrderPrintXlsxOptionsTest {
 
     @Test
     void jsonShouldKeepEmptySplitItemIdsAsNoSplit() throws Exception {
-        SalesOrderPrintXlsxOptions options = new ObjectMapper().readValue(
+        SalesOrderPrintXlsxOptions options = objectMapper.readValue(
                 """
                 {"splitPieceCount":25,"splitItemIds":[]}
                 """,

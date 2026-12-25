@@ -10,9 +10,9 @@ import com.leo.erp.system.runtimeconfig.web.dto.RuntimeConfigResponse;
 import com.leo.erp.system.runtimeconfig.web.dto.RuntimeFeatureConfig;
 import com.leo.erp.system.runtimeconfig.web.dto.RuntimeStatementConfig;
 import com.leo.erp.system.runtimeconfig.web.dto.RuntimeUiConfig;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;

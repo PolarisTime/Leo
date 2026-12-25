@@ -1,6 +1,6 @@
 package com.leo.erp.common.export.web;
 
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 import com.leo.erp.common.api.ApiVersion;
 import com.leo.erp.common.export.ExportArtifact;
 import com.leo.erp.common.json.NumericLongSerializer;

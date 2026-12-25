@@ -1,6 +1,6 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
 import lombok.extern.slf4j.Slf4j;
@@ -202,7 +202,7 @@ class PrintRecordEnricher {
         if (sourceFields.isArray()) {
             List<Object> values = new ArrayList<>();
             for (JsonNode sourceField : sourceFields) {
-                String rawValue = formatter.value(data, sourceField.asText("")).trim();
+                String rawValue = formatter.value(data, sourceField.asString("")).trim();
                 if (rawValue.isEmpty()) {
                     return new Object[0];
                 }
@@ -307,7 +307,7 @@ class PrintRecordEnricher {
 
     private void applyTargetFields(Map<String, String> item, Map<String, Object> row, Map<String, JsonNode> targetFields) {
         for (Map.Entry<String, JsonNode> entry : targetFields.entrySet()) {
-            Object value = row.get(entry.getValue().asText(""));
+            Object value = row.get(entry.getValue().asString(""));
             if (value != null) {
                 item.put(entry.getKey(), formatter.stringValue(value));
             }
@@ -316,7 +316,7 @@ class PrintRecordEnricher {
 
     private void applyFallbacks(Map<String, String> data, Map<String, String> item, Map<String, JsonNode> fallbackFields) {
         for (Map.Entry<String, JsonNode> entry : fallbackFields.entrySet()) {
-            String value = formatter.value(data, entry.getValue().asText(""));
+            String value = formatter.value(data, entry.getValue().asString(""));
             if (!value.isBlank()) {
                 item.put(entry.getKey(), value);
             }

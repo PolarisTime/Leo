@@ -5,11 +5,6 @@ server:
   servlet:
     # 统一接口前缀
     context-path: /api
-  error:
-    # 错误分派入口统一挂在 /api/v2.0/error（相对 context-path 为 /v2.0/error）；
-    # BasicErrorController、Spring Security 的 ERROR 分派与 ProblemDetail 返回都以此路径为准，
-    # 旧 /error 不再注册（SecurityConfig 通过 @Value 读取本属性，禁止硬编码分叉）。
-    path: /v2.0/error
   tomcat:
     accesslog:
       # 访问日志(含 traceId, 与业务日志同链路); 生产建议开启, 本地默认关闭避免噪音
@@ -31,11 +26,17 @@ spring:
   application:
     # 应用名称，用于日志和监控标识
     name: leo
+  web:
+    error:
+      # 错误分派入口统一挂在 /api/v2.0/error（相对 context-path 为 /v2.0/error）；
+      # BasicErrorController、Spring Security 的 ERROR 分派与 ProblemDetail 返回都以此路径为准，
+      # 旧 /error 不再注册（SecurityConfig 通过 @Value 读取本属性，禁止硬编码分叉）。
+      path: /v2.0/error
 
   autoconfigure:
     exclude:
       # 不使用 Spring 默认登录页和默认内存用户
-      - org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
 
   datasource:
     # PostgreSQL 连接地址
@@ -737,14 +738,22 @@ management:
     sampling:
       # 本地和测试默认全采样，便于排查；生产环境在 application-prod.yml 中默认降为 10%。
       probability: ${LEO_TRACING_SAMPLING_PROBABILITY:1.0}
-  otlp:
-    tracing:
-      # 默认不导出，避免本地/CI 依赖外部 Collector；部署时通过环境变量显式开启。
-      export:
+    export:
+      otlp:
+        # 默认不导出，避免本地/CI 依赖外部 Collector；部署时通过环境变量显式开启。
         enabled: ${LEO_OTLP_TRACING_EXPORT_ENABLED:false}
-      endpoint: ${LEO_OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
-      connect-timeout: ${LEO_OTLP_TRACING_CONNECT_TIMEOUT:1s}
-      timeout: ${LEO_OTLP_TRACING_TIMEOUT:5s}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${LEO_OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+          connect-timeout: ${LEO_OTLP_TRACING_CONNECT_TIMEOUT:1s}
+          timeout: ${LEO_OTLP_TRACING_TIMEOUT:5s}
+  otlp:
+    metrics:
+      export:
+        # 指标采集仍以 Prometheus 抓取为主，关闭 spring-boot-starter-opentelemetry 默认开启的 OTLP 指标推送。
+        enabled: ${LEO_OTLP_METRICS_EXPORT_ENABLED:false}
 
 # 日志级别配置
 logging:

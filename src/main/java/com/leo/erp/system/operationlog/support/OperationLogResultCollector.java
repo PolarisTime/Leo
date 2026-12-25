@@ -1,8 +1,8 @@
 package com.leo.erp.system.operationlog.support;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.support.ClientIpResolver;
 import com.leo.erp.common.support.ModuleCatalog;
 import jakarta.servlet.http.HttpServletRequest;
@@ -220,7 +220,7 @@ public class OperationLogResultCollector {
         }
         try {
             return objectMapper.readTree(body);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             return null;
         }
     }
@@ -248,7 +248,7 @@ public class OperationLogResultCollector {
         if (value == null || value.isNull()) {
             return null;
         }
-        String text = value.asText(null);
+        String text = value.asString(null);
         return text == null || text.isBlank() ? null : text.trim();
     }
 

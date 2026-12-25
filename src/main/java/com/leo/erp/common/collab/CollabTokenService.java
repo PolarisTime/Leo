@@ -1,10 +1,9 @@
 package com.leo.erp.common.collab;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.io.IOException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -189,7 +188,7 @@ public class CollabTokenService {
     private String encodeJson(JsonNode node) {
         try {
             return encodeBytes(objectMapper.writeValueAsBytes(node));
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("序列化协作票据失败", ex);
         }
     }
@@ -201,7 +200,7 @@ public class CollabTokenService {
     private JsonNode readJson(String encoded) {
         try {
             return objectMapper.readTree(BASE64_URL_DECODER.decode(encoded));
-        } catch (IllegalArgumentException | IOException ex) {
+        } catch (IllegalArgumentException | JacksonException ex) {
             throw new CollabTokenException(CollabTokenException.Reason.INVALID, "协作票据内容非法", ex);
         }
     }
@@ -210,7 +209,7 @@ public class CollabTokenService {
         if (node == null || node.isNull()) {
             return null;
         }
-        String text = node.asText();
-        return text == null || text.isBlank() ? null : text;
+        String text = node.asString("");
+        return text.isBlank() ? null : text;
     }
 }

@@ -1,11 +1,10 @@
 package com.leo.erp.market.quotation.web.dto;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.common.config.JacksonConfig;
 import com.leo.erp.market.quotation.domain.enums.QuoteRowType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -21,9 +20,7 @@ class QuoteSheetDtoJsonContractTest {
 
     @BeforeEach
     void setUp() {
-        Jackson2ObjectMapperBuilder builder = Jackson2ObjectMapperBuilder.json();
-        new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer().customize(builder);
-        objectMapper = builder.build();
+        objectMapper = new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     @Test

@@ -1,10 +1,8 @@
 package com.leo.erp.common.config;
 
-import com.fasterxml.jackson.databind.JsonMappingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import tools.jackson.databind.DatabindException;
+import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 
@@ -24,11 +22,7 @@ class JacksonIdPrecisionContractTest {
     }
 
     private ObjectMapper mapper() {
-        Jackson2ObjectMapperBuilder builder = new Jackson2ObjectMapperBuilder();
-        Jackson2ObjectMapperBuilderCustomizer customizer =
-                new JacksonConfig("Asia/Shanghai").jackson2ObjectMapperBuilderCustomizer();
-        customizer.customize(builder);
-        return builder.build();
+        return new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     @Test
@@ -84,21 +78,21 @@ class JacksonIdPrecisionContractTest {
     @Test
     void longField_shouldRejectNumericIdEvenIfSafe() {
         assertThatThrownBy(() -> mapper().readValue("{\"id\":12345}", SamplePayload.class))
-                .isInstanceOf(JsonMappingException.class)
+                .isInstanceOf(DatabindException.class)
                 .hasMessageContaining("雪花 ID 必须以十进制字符串传递");
     }
 
     @Test
     void longField_shouldRejectUnsafeNumberId() {
         assertThatThrownBy(() -> mapper().readValue("{\"id\":9007199254740993000}", SamplePayload.class))
-                .isInstanceOf(JsonMappingException.class)
+                .isInstanceOf(DatabindException.class)
                 .hasMessageContaining("雪花 ID 必须以十进制字符串传递");
     }
 
     @Test
     void longField_shouldRejectNonNumericStringId() {
         assertThatThrownBy(() -> mapper().readValue("{\"id\":\"abc\"}", SamplePayload.class))
-                .isInstanceOf(JsonMappingException.class)
+                .isInstanceOf(DatabindException.class)
                 .hasMessageContaining("十进制整数字符串");
     }
 }

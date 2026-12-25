@@ -1,11 +1,10 @@
 package com.leo.erp.common.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.Size;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -18,10 +17,7 @@ class RequestStringTrimValidationTest {
     private static final Validator VALIDATOR = Validation.buildDefaultValidatorFactory().getValidator();
 
     private static ObjectMapper configuredMapper() {
-        JacksonConfig config = new JacksonConfig("Asia/Shanghai");
-        Jackson2ObjectMapperBuilder builder = new Jackson2ObjectMapperBuilder();
-        config.jackson2ObjectMapperBuilderCustomizer().customize(builder);
-        return builder.build();
+        return new JacksonConfig("Asia/Shanghai").createJsonMapper();
     }
 
     record TrimSample(

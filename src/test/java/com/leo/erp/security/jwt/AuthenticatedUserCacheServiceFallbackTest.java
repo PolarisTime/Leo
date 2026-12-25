@@ -1,6 +1,6 @@
 package com.leo.erp.security.jwt;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.leo.erp.auth.api.AuthenticationAccountQuery;
 import com.leo.erp.common.config.RedisTuningProperties;
 import com.leo.erp.security.config.AuthFallbackProperties;

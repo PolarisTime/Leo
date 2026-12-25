@@ -1,6 +1,6 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -132,7 +132,8 @@ public class PrintPdfGroupPaginator {
 
     boolean isDetailHeaderAfterProject(JsonNode tableConfig, boolean repeatHeaderPerSourceGroup) {
         return repeatHeaderPerSourceGroup
-                && DETAIL_HEADER_AFTER_PROJECT_HEADER.equals(tableConfig.path("detailHeaderPlacement").asText());
+                && DETAIL_HEADER_AFTER_PROJECT_HEADER.equals(
+                        tableConfig.path("detailHeaderPlacement").asString(""));
     }
 
     private float minimumGroupHeight(

@@ -1,7 +1,8 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import lombok.Getter;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
@@ -86,7 +87,7 @@ public class PrintTemplateManifest {
 
     private static String text(JsonNode node, String field) {
         JsonNode value = node.get(field);
-        return value == null || value.isNull() ? null : value.asText();
+        return value == null || value.isNull() ? null : value.asString(null);
     }
 
     private JsonNode readRoot(ObjectMapper objectMapper) {
@@ -98,7 +99,7 @@ public class PrintTemplateManifest {
                 throw new IllegalStateException("打印模板清单不是合法 JSON 对象: " + MANIFEST_RESOURCE);
             }
             return node;
-        } catch (IOException ex) {
+        } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("读取打印模板清单失败: " + MANIFEST_RESOURCE, ex);
         }
     }

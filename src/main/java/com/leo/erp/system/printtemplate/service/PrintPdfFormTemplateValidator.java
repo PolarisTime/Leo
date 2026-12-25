@@ -1,14 +1,13 @@
 package com.leo.erp.system.printtemplate.service;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.ObjectReader;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectReader;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
 import org.springframework.stereotype.Component;
-
-import java.io.IOException;
 
 @Component
 public class PrintPdfFormTemplateValidator {
@@ -25,7 +24,7 @@ public class PrintPdfFormTemplateValidator {
         JsonNode config;
         try {
             config = jsonReader.readValue(templateHtml);
-        } catch (IOException ex) {
+        } catch (JacksonException ex) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "PDF 表单模板配置不是合法 JSON");
         }
         if (config == null || !config.isObject()) {

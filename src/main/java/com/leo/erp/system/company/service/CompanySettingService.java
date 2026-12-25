@@ -88,7 +88,7 @@ public class CompanySettingService implements RedisCacheHealthCheck, CompanySett
                                  SnowflakeIdGenerator snowflakeIdGenerator,
                                  CompanySettingMapper companySettingMapper,
                                  DashboardSummaryService dashboardSummaryService,
-                                 com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+                                 tools.jackson.databind.ObjectMapper objectMapper) {
         this(companySettingRepository, snowflakeIdGenerator, companySettingMapper, dashboardSummaryService,
                 new CompanySettlementAccountCodec(objectMapper, snowflakeIdGenerator),
                 new CompanySettingMutationGuardService(null),

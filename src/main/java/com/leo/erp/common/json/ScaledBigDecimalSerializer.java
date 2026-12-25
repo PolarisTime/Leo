@@ -1,14 +1,11 @@
 package com.leo.erp.common.json;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.BeanProperty;
-import com.fasterxml.jackson.databind.JsonMappingException;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.ser.ContextualSerializer;
-import com.fasterxml.jackson.databind.ser.std.StdScalarSerializer;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.BeanProperty;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ValueSerializer;
+import tools.jackson.databind.ser.std.StdScalarSerializer;
 
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 
@@ -18,7 +15,7 @@ import java.math.RoundingMode;
  * <p>精度规则不在本类内实现，统一委托 {@link FieldPrecisionResolver}——字段级权限脱敏
  * （{@code PermissionDecimalSerializer}）走的是同一条规则，两处各写一份会漂移。</p>
  */
-public class ScaledBigDecimalSerializer extends StdScalarSerializer<BigDecimal> implements ContextualSerializer {
+public class ScaledBigDecimalSerializer extends StdScalarSerializer<BigDecimal> {
 
     private final Integer scale;
 
@@ -32,7 +29,7 @@ public class ScaledBigDecimalSerializer extends StdScalarSerializer<BigDecimal> 
     }
 
     @Override
-    public void serialize(BigDecimal value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
+    public void serialize(BigDecimal value, JsonGenerator gen, SerializationContext serializers) {
         if (value == null) {
             gen.writeNull();
             return;
@@ -42,7 +39,7 @@ public class ScaledBigDecimalSerializer extends StdScalarSerializer<BigDecimal> 
     }
 
     @Override
-    public JsonSerializer<?> createContextual(SerializerProvider prov, BeanProperty property) throws JsonMappingException {
+    public ValueSerializer<?> createContextual(SerializationContext prov, BeanProperty property) {
         if (property == null) {
             return this;
         }
