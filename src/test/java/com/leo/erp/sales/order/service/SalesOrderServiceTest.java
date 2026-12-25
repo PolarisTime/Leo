@@ -386,7 +386,6 @@ class SalesOrderServiceTest {
         loginAs(1L);
         SalesOrder entity = entity(1L, StatusConstants.AUDITED);
         when(repository.findByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
-        when(documentChargeItemService.list("sales-order", 5L)).thenReturn(List.of());
         when(mutationGuardService.allowsProtectedUpdate(eq(entity), any())).thenReturn(true);
         doAnswer(invocation -> {
             entity.setStatus(StatusConstants.SALES_COMPLETED);
@@ -409,7 +408,6 @@ class SalesOrderServiceTest {
         existingItem.setUnitPrice(new BigDecimal("100.00"));
         entity.setItems(new ArrayList<>(List.of(existingItem)));
         when(repository.findByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
-        when(documentChargeItemService.list("sales-order", 5L)).thenReturn(List.of());
         when(mutationGuardService.allowsProtectedUpdate(eq(entity), any())).thenReturn(true);
         when(permissionChecker.has(PermissionCodes.SALES_ORDERS_UPDATE_UNIT_PRICE)).thenReturn(false);
 
@@ -430,11 +428,148 @@ class SalesOrderServiceTest {
     }
 
     @Test
+    void update_shouldRejectOmittedItemIdWithNonZeroUnitPriceWithoutPermission() {
+        loginAs(1L);
+        SalesOrder entity = entity(1L, StatusConstants.DRAFT);
+        SalesOrderItem existingItem = new SalesOrderItem();
+        existingItem.setId(11L);
+        existingItem.setUnitPrice(new BigDecimal("100.00"));
+        entity.setItems(new ArrayList<>(List.of(existingItem)));
+        when(repository.findByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
+        when(mutationGuardService.allowsProtectedUpdate(eq(entity), any())).thenReturn(true);
+        when(permissionChecker.has(PermissionCodes.SALES_ORDERS_UPDATE_UNIT_PRICE)).thenReturn(false);
+
+        // 省略 id（删旧加新）试图以修改后的单价绕过 sales-orders:update:unit-price
+        SalesOrderItemRequest omittedIdItem = new SalesOrderItemRequest(
+                null, "M001", "品牌", "品类", "材质", "规格", "9米", "吨",
+                null, 100L, "仓库", "批号", 5, "件", BigDecimal.ONE, 0, BigDecimal.TEN,
+                new BigDecimal("200.00"), new BigDecimal("2000.00"));
+        SalesOrderRequest request = new SalesOrderRequest(
+                "SO001", null, null, "CUST001", 10L, "客户A", 20L, "项目A", null, null,
+                LocalDate.of(2026, 8, 1), "销售员A", "DRAFT", null,
+                List.of(omittedIdItem), List.of(), false);
+
+        assertThatThrownBy(() -> service.update(5L, request, null))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining("sales-orders:update:unit-price");
+
+        verify(workflowService, never()).saveUpdated(any(), any());
+    }
+
+    @Test
+    void update_shouldAllowUnchangedExistingPriceAndZeroPriceNewItemWithoutPermission() {
+        loginAs(1L);
+        SalesOrder entity = entity(1L, StatusConstants.DRAFT);
+        SalesOrderItem existingItem = new SalesOrderItem();
+        existingItem.setId(11L);
+        existingItem.setUnitPrice(new BigDecimal("100.00"));
+        existingItem.setAmount(new BigDecimal("1000.00"));
+        entity.setItems(new ArrayList<>(List.of(existingItem)));
+        when(repository.findByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
+        when(mutationGuardService.allowsProtectedUpdate(eq(entity), any())).thenReturn(true);
+        when(permissionChecker.has(PermissionCodes.SALES_ORDERS_UPDATE_UNIT_PRICE)).thenReturn(false);
+        when(workflowService.saveUpdated(eq(entity), any())).thenReturn(entity);
+        when(documentChargeItemService.list("sales-order", 5L)).thenReturn(List.of());
+        when(documentChargeItemService.sumAmount(List.of())).thenReturn(BigDecimal.ZERO);
+        SalesOrderResponse refreshed = mock(SalesOrderResponse.class);
+        when(queryService.toDetailResponse(entity)).thenReturn(refreshed);
+
+        SalesOrderItemRequest kept = new SalesOrderItemRequest(
+                11L, "M001", "品牌", "品类", "材质", "规格", "9米", "吨",
+                null, 100L, "仓库", "批号", 8, "件", BigDecimal.ONE, 0, BigDecimal.TEN,
+                new BigDecimal("100.00"), new BigDecimal("1000.00"));
+        SalesOrderItemRequest zeroPriceNew = new SalesOrderItemRequest(
+                null, "M002", "品牌", "品类", "材质", "规格", "9米", "吨",
+                null, 100L, "仓库", "批号", 2, "件", BigDecimal.ONE, 0, BigDecimal.ONE,
+                BigDecimal.ZERO, BigDecimal.ZERO);
+        SalesOrderRequest request = new SalesOrderRequest(
+                "SO001", null, null, "CUST001", 10L, "客户A", 20L, "项目A", null, null,
+                LocalDate.of(2026, 8, 1), "销售员A", "DRAFT", null,
+                List.of(kept, zeroPriceNew), List.of(), false);
+
+        SalesOrderResponse result = service.update(5L, request, null);
+
+        assertThat(result).isSameAs(refreshed);
+        verify(workflowService).saveUpdated(eq(entity), any());
+    }
+
+    @Test
+    void create_shouldSyncChargesRecalculateTotalAndReturnRefreshedDetail() {
+        loginAs(1L);
+        when(idGenerator.nextId()).thenReturn(88L);
+        when(repository.existsByOrderNoAndDeletedFlagFalse("88")).thenReturn(false);
+        SalesOrder persisted = entity(1L, StatusConstants.DRAFT);
+        persisted.setId(88L);
+        persisted.setVersion(1L);
+        SalesOrderItem item = new SalesOrderItem();
+        item.setAmount(new BigDecimal("10000.00"));
+        persisted.setItems(new ArrayList<>(List.of(item)));
+        when(workflowService.saveCreated(any(SalesOrder.class), any())).thenReturn(persisted);
+        when(repository.findByIdAndDeletedFlagFalse(88L)).thenReturn(Optional.of(persisted));
+        var chargeReq = new com.leo.erp.common.charge.api.DocumentChargeItemRequest(
+                null, "装车费", null, new BigDecimal("450.00"), "元", null);
+        var chargeResp = new com.leo.erp.common.charge.api.DocumentChargeItemResponse(
+                1L, 1, "装车费", null, new BigDecimal("450.00"), "元", null);
+        when(documentChargeItemService.list("sales-order", 88L)).thenReturn(List.of(chargeResp));
+        when(documentChargeItemService.sumAmount(List.of(chargeResp))).thenReturn(new BigDecimal("450.00"));
+        SalesOrderResponse stale = mock(SalesOrderResponse.class);
+        when(stale.id()).thenReturn(88L);
+        SalesOrderResponse refreshed = mock(SalesOrderResponse.class);
+        when(queryService.toDetailResponse(persisted)).thenReturn(stale, refreshed);
+
+        SalesOrderRequest request = new SalesOrderRequest(
+                null, null, null, "CUST001", 10L, "客户A", 20L, "项目A", null, null,
+                LocalDate.of(2026, 8, 1), "销售员A", StatusConstants.DRAFT, null,
+                List.of(), List.of(chargeReq), false);
+
+        SalesOrderResponse result = service.create(request);
+
+        assertThat(result).isSameAs(refreshed);
+        assertThat(persisted.getTotalAmount()).isEqualByComparingTo("10450.00");
+        InOrder inOrder = inOrder(documentChargeItemService, repository, queryService);
+        inOrder.verify(documentChargeItemService).sync("sales-order", 88L, List.of(chargeReq));
+        inOrder.verify(repository).flush();
+        inOrder.verify(queryService).toDetailResponse(persisted);
+    }
+
+    @Test
+    void update_shouldRecalculateGoodsPlusChargesWithoutSubtractingOldCharges() {
+        loginAs(1L);
+        SalesOrder entity = entity(1L, StatusConstants.DRAFT);
+        SalesOrderItem item = new SalesOrderItem();
+        item.setId(11L);
+        item.setAmount(new BigDecimal("10000.00"));
+        entity.setItems(new ArrayList<>(List.of(item)));
+        entity.setTotalAmount(new BigDecimal("10000.00"));
+        when(repository.findByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
+        when(mutationGuardService.allowsProtectedUpdate(eq(entity), any())).thenReturn(true);
+        when(workflowService.saveUpdated(eq(entity), any())).thenReturn(entity);
+        var chargeReq = new com.leo.erp.common.charge.api.DocumentChargeItemRequest(
+                null, "吊装费", null, new BigDecimal("300.00"), "元", null);
+        var chargeResp = new com.leo.erp.common.charge.api.DocumentChargeItemResponse(
+                2L, 1, "吊装费", null, new BigDecimal("300.00"), "元", null);
+        when(documentChargeItemService.list("sales-order", 5L)).thenReturn(List.of(chargeResp));
+        when(documentChargeItemService.sumAmount(List.of(chargeResp))).thenReturn(new BigDecimal("300.00"));
+        SalesOrderResponse refreshed = mock(SalesOrderResponse.class);
+        when(queryService.toDetailResponse(entity)).thenReturn(refreshed);
+
+        SalesOrderRequest request = new SalesOrderRequest(
+                "SO001", null, null, "CUST001", 10L, "客户A", 20L, "项目A", null, null,
+                LocalDate.of(2026, 8, 1), "销售员A", StatusConstants.DRAFT, null,
+                List.of(), List.of(chargeReq), false);
+
+        SalesOrderResponse result = service.update(5L, request, null);
+
+        assertThat(result).isSameAs(refreshed);
+        assertThat(entity.getTotalAmount()).isEqualByComparingTo("10300.00");
+        verify(documentChargeItemService).sync("sales-order", 5L, List.of(chargeReq));
+    }
+
+    @Test
     void update_shouldRejectWritingFinalStatusThroughSave() {
         loginAs(1L);
         SalesOrder entity = entity(1L, StatusConstants.SALES_COMPLETED);
         when(repository.findByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
-        when(documentChargeItemService.list("sales-order", 5L)).thenReturn(List.of());
         when(mutationGuardService.allowsProtectedUpdate(eq(entity), any())).thenReturn(true);
         doAnswer(invocation -> {
             entity.setStatus(StatusConstants.DELIVERY_VERIFICATION);
@@ -455,8 +590,6 @@ class SalesOrderServiceTest {
         SalesOrder entity = entity(1L, StatusConstants.DRAFT);
         entity.setVersion(3L);
         when(repository.findByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
-        when(documentChargeItemService.list("sales-order", 5L)).thenReturn(List.of());
-        when(documentChargeItemService.sumAmount(any())).thenReturn(BigDecimal.ZERO);
 
         assertThatThrownBy(() -> service.update(5L, request("SO001", null), 2L))
                 .isInstanceOf(BusinessException.class)
@@ -471,17 +604,32 @@ class SalesOrderServiceTest {
     void updateAndComplete_shouldBypassFinalStatusGuardForDeliveryVerification() {
         loginAs(1L);
         SalesOrder entity = entity(1L, StatusConstants.DELIVERY_VERIFICATION);
+        SalesOrderItem item = new SalesOrderItem();
+        item.setAmount(new BigDecimal("12000.00"));
+        entity.setItems(new ArrayList<>(List.of(item)));
         when(repository.findByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
         when(repository.findForUpdateByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
         when(mutationGuardService.allowsProtectedUpdate(eq(entity), any())).thenReturn(true);
         when(workflowService.saveUpdated(eq(entity), any())).thenReturn(entity);
+        var chargeReq = new com.leo.erp.common.charge.api.DocumentChargeItemRequest(
+                null, "卸车费", null, new BigDecimal("600.00"), "元", null);
+        var chargeResp = new com.leo.erp.common.charge.api.DocumentChargeItemResponse(
+                3L, 1, "卸车费", null, new BigDecimal("600.00"), "元", null);
+        when(documentChargeItemService.list("sales-order", 5L)).thenReturn(List.of(chargeResp));
+        when(documentChargeItemService.sumAmount(List.of(chargeResp))).thenReturn(new BigDecimal("600.00"));
         SalesOrderResponse completed = mock(SalesOrderResponse.class);
         when(workflowService.completeSalesOrder(entity)).thenReturn(completed);
 
-        SalesOrderResponse result =
-                service.updateAndComplete(5L, request("SO001", StatusConstants.DELIVERY_VERIFICATION));
+        SalesOrderRequest deliveryReq = new SalesOrderRequest(
+                "SO001", null, null, "CUST001", 10L, "客户A", 20L, "项目A", null, null,
+                LocalDate.of(2026, 8, 1), "销售员A", StatusConstants.DELIVERY_VERIFICATION, null,
+                List.of(), List.of(chargeReq), false);
+
+        SalesOrderResponse result = service.updateAndComplete(5L, deliveryReq);
 
         assertThat(result).isSameAs(completed);
+        assertThat(entity.getTotalAmount()).isEqualByComparingTo("12600.00");
+        verify(documentChargeItemService).sync("sales-order", 5L, List.of(chargeReq));
         verify(workflowService).saveUpdated(eq(entity), any());
         verify(workflowService).completeSalesOrder(entity);
     }

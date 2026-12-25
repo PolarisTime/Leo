@@ -49,8 +49,9 @@ public class PurchaseOrderOptionService implements PurchaseOrderOptionQuery {
         Specification<PurchaseOrder> specification = (root, query, builder) -> {
             List<jakarta.persistence.criteria.Predicate> predicates = new ArrayList<>();
             predicates.add(Specs.notDeletedPredicate(root, builder));
-            if (status != null && !status.isBlank()) {
-                predicates.add(builder.equal(root.get("status"), status));
+            String normalizedStatus = normalizeStatus(status);
+            if (normalizedStatus != null) {
+                predicates.add(builder.equal(root.get("status"), normalizedStatus));
             }
             if (keyword != null && !keyword.isBlank()) {
                 predicates.add(Specs.<PurchaseOrder>keywordLike(keyword, "orderNo", "supplierName")

@@ -49,13 +49,21 @@ public class PurchaseOrderQueryService {
         this.inboundCandidateQueryRepository = inboundCandidateQueryRepository;
     }
 
+    private static final String DELETED_STATUS_CODE = "DELETED";
+    private static final String LEGACY_DELETED_STATUS_LABEL = "已删除";
+
     Page<PurchaseOrder> findPending(PageQuery query, PageFilter filter, String productKeyword) {
+        String rawStatus = normalizeExact(filter.status());
+        boolean deletedOnly = DELETED_STATUS_CODE.equalsIgnoreCase(rawStatus)
+                || LEGACY_DELETED_STATUS_LABEL.equals(rawStatus);
+        String statusCode = deletedOnly ? null : StatusConstants.toCode(rawStatus);
         return purchaseOrderRepository.findPending(
                 normalizeContains(filter.keyword()),
                 filter.supplierId(),
                 normalizeExact(filter.name()),
                 filter.settlementCompanyId(),
-                normalizeExact(filter.status()),
+                deletedOnly,
+                statusCode,
                 startDate(filter),
                 endDateExclusive(filter),
                 StatusConstants.PURCHASE_COMPLETED,

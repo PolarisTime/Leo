@@ -53,20 +53,34 @@ public class PurchaseOrderApplyService {
     }
 
     BigDecimal chargeTotal(Long orderId) {
-        return documentChargeItemService.sumAmount(documentChargeItemService.list(MODULE_KEY, orderId));
+        if (orderId == null) {
+            return BigDecimal.ZERO;
+        }
+        return TradeItemCalculator.safeBigDecimal(
+                documentChargeItemService.sumAmount(documentChargeItemService.list(MODULE_KEY, orderId)));
     }
 
     /**
-     * 单据总金额 = 货物明细小计 + 附加费用小计；totalWeight 永远仅货物。
-     * 以「sync 前已落库的费用合计」做差额校正，避免二次保存重复计费：
-     * totalAmount(新) = totalAmount(当前) - 旧费用合计 + 新费用合计。
+     * 货物明细金额小计（不含附加费用），作为采购订单总金额计算的唯一货物侧口径。
      */
-    void adjustTotalAmount(PurchaseOrder order, BigDecimal previousExpenseTotal) {
+    public static BigDecimal sumGoodsAmount(PurchaseOrder order) {
+        BigDecimal total = BigDecimal.ZERO;
+        if (order != null && order.getItems() != null) {
+            for (PurchaseOrderItem item : order.getItems()) {
+                total = total.add(TradeItemCalculator.safeBigDecimal(item.getAmount()));
+            }
+        }
+        return TradeItemCalculator.scaleAmount(total);
+    }
+
+    /**
+     * 单据总金额唯一权威公式：totalAmount = sum(货物明细金额) + sum(附加费用金额)；totalWeight 永远仅货物。
+     * 直接按当前货物明细与已同步附加费用全量重算，避免差额扣减导致重复扣除旧费用。
+     */
+    void recalculateTotalAmount(PurchaseOrder order) {
+        BigDecimal goodsTotal = sumGoodsAmount(order);
         BigDecimal currentExpense = chargeTotal(order.getId());
-        BigDecimal adjusted = order.getTotalAmount()
-                .subtract(previousExpenseTotal)
-                .add(currentExpense);
-        order.setTotalAmount(adjusted);
+        order.setTotalAmount(TradeItemCalculator.scaleAmount(goodsTotal.add(currentExpense)));
     }
 
     void applyItems(PurchaseOrder purchaseOrder,
@@ -118,7 +132,7 @@ public class PurchaseOrderApplyService {
         purchaseOrder.getItems().addAll(items);
         purchaseOrder.getItems().sort(java.util.Comparator.comparing(PurchaseOrderItem::getLineNo));
         purchaseOrder.setTotalWeight(totalWeight);
-        purchaseOrder.setTotalAmount(totalAmount);
+        purchaseOrder.setTotalAmount(TradeItemCalculator.scaleAmount(totalAmount));
     }
 
     private BigDecimal applyItem(PurchaseOrder purchaseOrder,

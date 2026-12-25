@@ -135,4 +135,32 @@ class PurchaseOrderApplyServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("商品ID与编码不一致");
     }
+
+    @Test
+    void recalculateTotalAmount_shouldUseAuthoritativeGoodsPlusChargesWithoutDoubleSubtraction() {
+        PurchaseOrder order = new PurchaseOrder();
+        order.setId(9L);
+        PurchaseOrderItem item = new PurchaseOrderItem();
+        item.setAmount(new BigDecimal("25000.00"));
+        order.getItems().add(item);
+        // 即使此前 totalAmount 含旧费用或被重置为货物金额，重算都只按 sum(goods) + sum(charges)
+        order.setTotalAmount(new BigDecimal("25000.00"));
+        var charge = new com.leo.erp.common.charge.api.DocumentChargeItemResponse(
+                1L, 1, "吊装费", null, new BigDecimal("350.00"), "元", null);
+        when(documentChargeItemService.list(com.leo.erp.common.support.ModuleKeys.PURCHASE_ORDER, 9L))
+                .thenReturn(List.of(charge));
+        when(documentChargeItemService.sumAmount(List.of(charge)))
+                .thenReturn(new BigDecimal("350.00"));
+
+        service.recalculateTotalAmount(order);
+        assertThat(order.getTotalAmount()).isEqualByComparingTo("25350.00");
+
+        // 再次调用（模拟二次保存或费用移除）必须幂等，不重复扣减旧费用
+        when(documentChargeItemService.list(com.leo.erp.common.support.ModuleKeys.PURCHASE_ORDER, 9L))
+                .thenReturn(List.of());
+        when(documentChargeItemService.sumAmount(List.of())).thenReturn(BigDecimal.ZERO);
+
+        service.recalculateTotalAmount(order);
+        assertThat(order.getTotalAmount()).isEqualByComparingTo("25000.00");
+    }
 }

@@ -81,7 +81,6 @@ public class SalesOrderAuditedPricingService {
         Map<Long, SalesOrderItemRequest> requestItemMap = request.items().stream()
                 .collect(java.util.stream.Collectors.toMap(SalesOrderItemRequest::id, item -> item));
 
-        BigDecimal totalAmount = BigDecimal.ZERO;
         entity.setDeliveryDate(request.deliveryDate());
         entity.setOrderDate(SalesOrderApplyService.resolveOrderDate(entity.getOrderDate(), request.orderDate()));
         entity.setRemark(request.remark());
@@ -91,9 +90,8 @@ public class SalesOrderAuditedPricingService {
             BigDecimal amount = TradeItemCalculator.calculateAmount(item.getWeightTon(), unitPrice);
             item.setUnitPrice(unitPrice);
             item.setAmount(amount);
-            totalAmount = totalAmount.add(amount);
         }
-        entity.setTotalAmount(TradeItemCalculator.scaleAmount(totalAmount));
+        entity.setTotalAmount(SalesOrderApplyService.sumGoodsAmount(entity));
         syncAuditedSalesOutboundPricing(entity);
     }
 

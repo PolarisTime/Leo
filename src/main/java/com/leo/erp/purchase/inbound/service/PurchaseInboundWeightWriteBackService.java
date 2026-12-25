@@ -1,5 +1,7 @@
 package com.leo.erp.purchase.inbound.service;
 
+import com.leo.erp.common.charge.service.DocumentChargeItemService;
+import com.leo.erp.common.support.ModuleKeys;
 import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.common.support.TradeItemCalculator;
 import com.leo.erp.purchase.inbound.domain.entity.PurchaseInbound;
@@ -8,6 +10,8 @@ import com.leo.erp.purchase.inbound.repository.PurchaseInboundItemRepository;
 import com.leo.erp.purchase.order.domain.entity.PurchaseOrder;
 import com.leo.erp.purchase.order.domain.entity.PurchaseOrderItem;
 import com.leo.erp.purchase.order.repository.PurchaseOrderRepository;
+import com.leo.erp.purchase.order.service.PurchaseOrderApplyService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -23,13 +27,17 @@ public class PurchaseInboundWeightWriteBackService {
     private final PurchaseInboundItemRepository purchaseInboundItemRepository;
     private final PurchaseOrderRepository purchaseOrderRepository;
     private final PurchaseInboundSourceValidator sourceValidator;
+    private final DocumentChargeItemService documentChargeItemService;
 
+    @Autowired
     public PurchaseInboundWeightWriteBackService(PurchaseInboundItemRepository purchaseInboundItemRepository,
                                                  PurchaseOrderRepository purchaseOrderRepository,
-                                                 PurchaseInboundSourceValidator sourceValidator) {
+                                                 PurchaseInboundSourceValidator sourceValidator,
+                                                 DocumentChargeItemService documentChargeItemService) {
         this.purchaseInboundItemRepository = purchaseInboundItemRepository;
         this.purchaseOrderRepository = purchaseOrderRepository;
         this.sourceValidator = sourceValidator;
+        this.documentChargeItemService = documentChargeItemService;
     }
 
     void synchronizeAfterSave(PurchaseInbound inbound) {
@@ -169,13 +177,16 @@ public class PurchaseInboundWeightWriteBackService {
 
     private void refreshPurchaseOrderTotals(PurchaseOrder purchaseOrder) {
         BigDecimal totalWeight = BigDecimal.ZERO;
-        BigDecimal totalAmount = BigDecimal.ZERO;
         for (PurchaseOrderItem item : purchaseOrder.getItems()) {
             totalWeight = totalWeight.add(TradeItemCalculator.safeBigDecimal(item.getWeightTon()));
-            totalAmount = totalAmount.add(TradeItemCalculator.safeBigDecimal(item.getAmount()));
         }
+        BigDecimal goodsTotal = PurchaseOrderApplyService.sumGoodsAmount(purchaseOrder);
+        BigDecimal chargeTotal = documentChargeItemService == null || purchaseOrder.getId() == null
+                ? BigDecimal.ZERO
+                : TradeItemCalculator.safeBigDecimal(documentChargeItemService.sumAmount(
+                        documentChargeItemService.list(ModuleKeys.PURCHASE_ORDER, purchaseOrder.getId())));
         purchaseOrder.setTotalWeight(TradeItemCalculator.scaleWeightTon(totalWeight));
-        purchaseOrder.setTotalAmount(TradeItemCalculator.scaleAmount(totalAmount));
+        purchaseOrder.setTotalAmount(TradeItemCalculator.scaleAmount(goodsTotal.add(chargeTotal)));
     }
 
     record SourceWeighAccumulator(Integer quantity, BigDecimal weightTon) {

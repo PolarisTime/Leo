@@ -187,8 +187,12 @@ class PurchaseInboundMutationGuardServiceTest {
 
         service.prepareStatusTransition(entity, StatusConstants.DRAFT, StatusConstants.AUDITED);
 
-        verify(sourceAllocationLockService).lockTradeItemSources(List.of(11L), List.of(), List.of());
-        verify(purchaseInboundSourceStatusGuard).assertStatusTransitionAllowed(
+        InOrder order = inOrder(sourceAllocationLockService, purchaseInboundSourceStatusGuard);
+        order.verify(sourceAllocationLockService)
+                .lockDocumentSources(List.of(5L), List.of(), List.of(), List.of());
+        order.verify(sourceAllocationLockService)
+                .lockTradeItemSources(List.of(11L), List.of(), List.of());
+        order.verify(purchaseInboundSourceStatusGuard).assertStatusTransitionAllowed(
                 entity, StatusConstants.DRAFT, StatusConstants.AUDITED);
     }
 

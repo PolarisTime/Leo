@@ -125,4 +125,28 @@ class PurchaseOrderOptionServiceTest {
         assertThat(service().listActiveItemsByIds(null)).isEmpty();
         verify(purchaseOrderItemRepository, never()).findActiveItemOptionsByIdIn(any());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void listActiveOptions_normalizesLegacyChineseStatusLabelToCode() {
+        when(repository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        service().listActiveOptions(null, " 已审核 ");
+
+        ArgumentCaptor<Specification<PurchaseOrder>> specCaptor = ArgumentCaptor.forClass(Specification.class);
+        verify(repository).findAll(specCaptor.capture(), any(Pageable.class));
+
+        jakarta.persistence.criteria.Root<PurchaseOrder> root = org.mockito.Mockito.mock(jakarta.persistence.criteria.Root.class);
+        jakarta.persistence.criteria.CriteriaQuery<?> query = org.mockito.Mockito.mock(jakarta.persistence.criteria.CriteriaQuery.class);
+        jakarta.persistence.criteria.CriteriaBuilder cb = org.mockito.Mockito.mock(jakarta.persistence.criteria.CriteriaBuilder.class);
+        jakarta.persistence.criteria.Path<Object> deletedFlagPath = org.mockito.Mockito.mock(jakarta.persistence.criteria.Path.class);
+        jakarta.persistence.criteria.Path<Object> statusPath = org.mockito.Mockito.mock(jakarta.persistence.criteria.Path.class);
+        when(root.get("deletedFlag")).thenReturn(deletedFlagPath);
+        when(root.get("status")).thenReturn(statusPath);
+
+        specCaptor.getValue().toPredicate(root, query, cb);
+
+        verify(cb).equal(statusPath, "AUDITED");
+    }
 }

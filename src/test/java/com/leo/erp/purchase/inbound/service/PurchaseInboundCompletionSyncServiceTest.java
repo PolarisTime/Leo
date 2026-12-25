@@ -390,4 +390,44 @@ class PurchaseInboundCompletionSyncServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("采购订单缺少供应商或结算主体身份");
     }
+
+    @Test
+    void synchronizeSourcePurchaseOrders_shouldLockSupplierLedgerOnPartialInboundAudit() {
+        PurchaseInbound partialAudited = inbound(2L, StatusConstants.AUDITED, List.of(inboundItem(1L, 5)));
+        PurchaseOrder order = purchaseOrder(500L, StatusConstants.AUDITED, 10L, 20L, new ArrayList<>());
+        PurchaseOrderItem sourceItem = orderItem(1L, 10, order);
+        order.getItems().add(sourceItem);
+        when(sourceValidator.loadSourcePurchaseOrderItemMap(List.of(1L))).thenReturn(Map.of(1L, sourceItem));
+        stubEffectiveReceived(List.of(1L), Map.of(1L, 5L));
+
+        service.synchronizeSourcePurchaseOrders(partialAudited, false);
+
+        assertThat(order.getStatus()).isEqualTo(StatusConstants.AUDITED);
+        verify(supplierLedgerLock).lock(10L, 20L);
+    }
+
+    @Test
+    void synchronizeSourcePurchaseOrders_shouldDowngradeSiblingCompletedInboundOnSplitInboundUnaudit() {
+        PurchaseInbound unaudited = inbound(1L, StatusConstants.DRAFT, List.of(inboundItem(100L, 5)));
+        PurchaseInbound sibling = inbound(2L, StatusConstants.INBOUND_COMPLETED, new ArrayList<>());
+        PurchaseInboundItem siblingItem = inboundItem(100L, 5);
+        siblingItem.setPurchaseInbound(sibling);
+        sibling.getItems().add(siblingItem);
+
+        PurchaseOrder order = purchaseOrder(500L, StatusConstants.PURCHASE_COMPLETED, 10L, 20L, new ArrayList<>());
+        PurchaseOrderItem sourceItem = orderItem(100L, 10, order);
+        order.getItems().add(sourceItem);
+
+        when(sourceValidator.loadSourcePurchaseOrderItemMap(List.of(100L))).thenReturn(Map.of(100L, sourceItem));
+        // 反审核后仅剩兄弟单 5 件有效入库（订货 10 件）
+        stubEffectiveReceived(List.of(100L), Map.of(100L, 5L));
+        when(purchaseInboundItemQueryService.findAllActiveBySourcePurchaseOrderItemIds(List.of(100L)))
+                .thenReturn(List.of(siblingItem));
+
+        service.synchronizeSourcePurchaseOrders(unaudited, true);
+
+        assertThat(order.getStatus()).isEqualTo(StatusConstants.AUDITED);
+        assertThat(sibling.getStatus()).isEqualTo(StatusConstants.AUDITED);
+        verify(supplierLedgerLock).lock(10L, 20L);
+    }
 }

@@ -139,11 +139,70 @@ public class PurchaseInboundCompletionSyncService {
         if (sourcePurchaseOrderItemIds.isEmpty()) {
             return;
         }
+        boolean postedMutation = isEffective(inbound) || allowReopen;
         sourceValidator.loadSourcePurchaseOrderItemMap(sourcePurchaseOrderItemIds).values().stream()
                 .map(PurchaseOrderItem::getPurchaseOrder)
                 .filter(order -> order != null)
                 .distinct()
-                .forEach(order -> synchronizePurchaseOrder(order, allowReopen));
+                .forEach(order -> synchronizePurchaseOrder(order, allowReopen, postedMutation));
+        if (allowReopen) {
+            reopenIncompleteSiblingInbounds(inbound, sourcePurchaseOrderItemIds);
+        }
+    }
+
+    /**
+     * 拆单入库反审核时同步回退兄弟入库单的「完成入库」状态：
+     * 同一来源订单行此前已被多张分批入库单凑满，其中一张反审核后，
+     * 仍处于 {@code INBOUND_COMPLETED} 的兄弟单若对应来源行已不再收满，必须回退为 {@code AUDITED}，
+     * 避免订单已回退「已审核」而兄弟入库单仍滞留「完成入库」。
+     */
+    private void reopenIncompleteSiblingInbounds(PurchaseInbound currentInbound,
+                                                 List<Long> sourcePurchaseOrderItemIds) {
+        List<PurchaseInboundItem> activeItems =
+                purchaseInboundItemQueryService.findAllActiveBySourcePurchaseOrderItemIds(sourcePurchaseOrderItemIds);
+        if (activeItems == null || activeItems.isEmpty()) {
+            return;
+        }
+        Map<Long, PurchaseInbound> completedSiblings = new java.util.LinkedHashMap<>();
+        for (PurchaseInboundItem item : activeItems) {
+            PurchaseInbound sibling = item.getPurchaseInbound();
+            if (sibling == null || sibling.isDeletedFlag()) {
+                continue;
+            }
+            if (currentInbound.getId() != null && currentInbound.getId().equals(sibling.getId())) {
+                continue;
+            }
+            if (StatusConstants.INBOUND_COMPLETED.equals(sibling.getStatus())) {
+                completedSiblings.putIfAbsent(sibling.getId(), sibling);
+            }
+        }
+        for (PurchaseInbound sibling : completedSiblings.values()) {
+            List<Long> siblingSourceItemIds = sourcePurchaseOrderItemIds(sibling);
+            if (siblingSourceItemIds.isEmpty()) {
+                siblingSourceItemIds = sourcePurchaseOrderItemIds;
+            }
+            Map<Long, PurchaseOrderItem> siblingSourceMap =
+                    sourceValidator.loadSourcePurchaseOrderItemMap(siblingSourceItemIds);
+            Map<Long, Integer> expectedQuantityBySourceItemId = new HashMap<>();
+            for (Long sourceItemId : siblingSourceItemIds) {
+                PurchaseOrderItem sourceItem = siblingSourceMap.get(sourceItemId);
+                expectedQuantityBySourceItemId.put(
+                        sourceItemId,
+                        sourceItem == null || sourceItem.getQuantity() == null ? 0 : sourceItem.getQuantity());
+            }
+            Map<Long, Integer> receivedQuantityBySourceItemId =
+                    directSalesCapacityGuard.loadReceivedQuantityMap(siblingSourceItemIds);
+            if (!isFullyReceived(expectedQuantityBySourceItemId, receivedQuantityBySourceItemId)) {
+                sibling.setStatus(StatusConstants.AUDITED);
+            }
+        }
+    }
+
+    private static boolean isEffective(PurchaseInbound inbound) {
+        return inbound != null
+                && !inbound.isDeletedFlag()
+                && (StatusConstants.AUDITED.equals(inbound.getStatus())
+                || StatusConstants.INBOUND_COMPLETED.equals(inbound.getStatus()));
     }
 
     private List<Long> sourcePurchaseOrderItemIds(PurchaseInbound inbound) {
@@ -154,7 +213,9 @@ public class PurchaseInboundCompletionSyncService {
                 .toList();
     }
 
-    private void synchronizePurchaseOrder(PurchaseOrder purchaseOrder, boolean allowReopen) {
+    private void synchronizePurchaseOrder(PurchaseOrder purchaseOrder,
+                                          boolean allowReopen,
+                                          boolean postedMutation) {
         if (!StatusConstants.AUDITED.equals(purchaseOrder.getStatus())
                 && !StatusConstants.PURCHASE_COMPLETED.equals(purchaseOrder.getStatus())) {
             return;
@@ -195,15 +256,24 @@ public class PurchaseInboundCompletionSyncService {
                         "完成采购",
                         "采购订单状态 " + StatusConstants.AUDITED + " -> " + StatusConstants.PURCHASE_COMPLETED
                 );
+            } else if (postedMutation) {
+                lockSupplierLedger(purchaseOrder);
             }
-        } else if (allowReopen && StatusConstants.PURCHASE_COMPLETED.equals(purchaseOrder.getStatus())) {
-            purchaseOrder.setStatus(StatusConstants.AUDITED);
-            publishStatusEvent(
-                    purchaseOrder,
-                    "PURCHASE_ORDER_REOPENED",
-                    "退回已审核",
-                    "采购订单状态 " + StatusConstants.PURCHASE_COMPLETED + " -> " + StatusConstants.AUDITED
-            );
+        } else {
+            if (postedMutation) {
+                // 部分入库审核与反审核同样直接影响供应商应付/预付余额口径（status IN AUDITED/INBOUND_COMPLETED），
+                // 必须获取供应商台账锁以与并发供应商收/付款校验串行化。
+                lockSupplierLedger(purchaseOrder);
+            }
+            if (allowReopen && StatusConstants.PURCHASE_COMPLETED.equals(purchaseOrder.getStatus())) {
+                purchaseOrder.setStatus(StatusConstants.AUDITED);
+                publishStatusEvent(
+                        purchaseOrder,
+                        "PURCHASE_ORDER_REOPENED",
+                        "退回已审核",
+                        "采购订单状态 " + StatusConstants.PURCHASE_COMPLETED + " -> " + StatusConstants.AUDITED
+                );
+            }
         }
     }
 

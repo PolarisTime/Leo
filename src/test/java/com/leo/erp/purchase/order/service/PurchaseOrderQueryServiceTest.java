@@ -60,7 +60,7 @@ class PurchaseOrderQueryServiceTest {
             PageQuery query = new PageQuery(0, 30, null, null);
             PageFilter filter = PageFilter.of(null, null, null, null, null, null);
             when(purchaseOrderRepository.findPending(
-                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(Pageable.class)))
+                    any(), any(), any(), any(), eq(false), any(), any(), any(), any(), any(), any(Pageable.class)))
                     .thenReturn(new PageImpl<>(List.of(), query.toPageable("id"), 0));
 
             service.findPending(query, filter, null);
@@ -68,7 +68,8 @@ class PurchaseOrderQueryServiceTest {
             ArgumentCaptor<LocalDateTime> startDate = ArgumentCaptor.forClass(LocalDateTime.class);
             ArgumentCaptor<LocalDateTime> endDateExclusive = ArgumentCaptor.forClass(LocalDateTime.class);
             verify(purchaseOrderRepository).findPending(
-                    any(), any(), any(), any(), any(), startDate.capture(), endDateExclusive.capture(), any(), any(),
+                    any(), any(), any(), any(), eq(false), isNull(),
+                    startDate.capture(), endDateExclusive.capture(), any(), any(),
                     any(Pageable.class));
             assertThat(startDate.getValue()).isEqualTo(LocalDateTime.of(1, 1, 1, 0, 0));
             assertThat(endDateExclusive.getValue()).isEqualTo(LocalDateTime.of(10000, 1, 1, 0, 0));
@@ -79,14 +80,44 @@ class PurchaseOrderQueryServiceTest {
             PageQuery query = new PageQuery(0, 30, null, null);
             PageFilter filter = PageFilter.of("  AbC  ", "  供应商  ", 7L, " AUDITED ", null, null);
             when(purchaseOrderRepository.findPending(
-                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(Pageable.class)))
+                    any(), any(), any(), any(), eq(false), any(), any(), any(), any(), any(), any(Pageable.class)))
                     .thenReturn(new PageImpl<>(List.of(), query.toPageable("id"), 0));
 
             service.findPending(query, filter, null);
 
             verify(purchaseOrderRepository).findPending(
-                    eq("abc"), isNull(), eq("供应商"), eq(7L), eq("AUDITED"),
+                    eq("abc"), isNull(), eq("供应商"), eq(7L), eq(false), eq("AUDITED"),
                     any(), any(), any(), any(), any(Pageable.class));
+        }
+
+        @Test
+        void findPending_shouldNormalizeLegacyChineseStatusLabelToCode() {
+            PageQuery query = new PageQuery(0, 30, null, null);
+            PageFilter filter = PageFilter.of(null, null, null, "已审核", null, null);
+            when(purchaseOrderRepository.findPending(
+                    any(), any(), any(), any(), eq(false), any(), any(), any(), any(), any(), any(Pageable.class)))
+                    .thenReturn(new PageImpl<>(List.of(), query.toPageable("id"), 0));
+
+            service.findPending(query, filter, null);
+
+            verify(purchaseOrderRepository).findPending(
+                    eq(""), isNull(), isNull(), isNull(), eq(false), eq("AUDITED"),
+                    any(), any(), any(), eq(""), any(Pageable.class));
+        }
+
+        @Test
+        void findPending_shouldMapDeletedCodeAndLegacyDeletedLabelToDeletedOnly() {
+            PageQuery query = new PageQuery(0, 30, null, null);
+            when(purchaseOrderRepository.findPending(
+                    any(), any(), any(), any(), eq(true), isNull(), any(), any(), any(), any(), any(Pageable.class)))
+                    .thenReturn(new PageImpl<>(List.of(), query.toPageable("id"), 0));
+
+            service.findPending(query, PageFilter.of(null, null, null, "DELETED", null, null), null);
+            service.findPending(query, PageFilter.of(null, null, null, "已删除", null, null), null);
+
+            verify(purchaseOrderRepository, org.mockito.Mockito.times(2)).findPending(
+                    eq(""), isNull(), isNull(), isNull(), eq(true), isNull(),
+                    any(), any(), any(), eq(""), any(Pageable.class));
         }
 
         @Test
@@ -95,7 +126,7 @@ class PurchaseOrderQueryServiceTest {
             PageFilter filter = PageFilter.of(null, null, null, null,
                     LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 9));
             when(purchaseOrderRepository.findPending(
-                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(Pageable.class)))
+                    any(), any(), any(), any(), eq(false), any(), any(), any(), any(), any(), any(Pageable.class)))
                     .thenReturn(new PageImpl<>(List.of(), query.toPageable("id"), 0));
 
             service.findPending(query, filter, null);
@@ -103,7 +134,8 @@ class PurchaseOrderQueryServiceTest {
             ArgumentCaptor<LocalDateTime> startDate = ArgumentCaptor.forClass(LocalDateTime.class);
             ArgumentCaptor<LocalDateTime> endDateExclusive = ArgumentCaptor.forClass(LocalDateTime.class);
             verify(purchaseOrderRepository).findPending(
-                    any(), any(), any(), any(), any(), startDate.capture(), endDateExclusive.capture(), any(), any(),
+                    any(), any(), any(), any(), eq(false), isNull(),
+                    startDate.capture(), endDateExclusive.capture(), any(), any(),
                     any(Pageable.class));
             assertThat(startDate.getValue()).isEqualTo(LocalDateTime.of(2026, 9, 1, 0, 0));
             assertThat(endDateExclusive.getValue()).isEqualTo(LocalDateTime.of(2026, 9, 10, 0, 0));

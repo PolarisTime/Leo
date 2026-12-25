@@ -193,7 +193,20 @@ public class SalesOrderApplyService {
         entity.setPurchaseInboundNo(sourceContext.resolvePurchaseInboundNo());
         entity.setPurchaseOrderNo(sourceContext.resolvePurchaseOrderNo());
         entity.setTotalWeight(totalWeight);
-        entity.setTotalAmount(totalAmount);
+        entity.setTotalAmount(TradeItemCalculator.scaleAmount(totalAmount));
+    }
+
+    /**
+     * 销售订单货物明细金额小计（不含附加费用），作为销售订单总金额计算的唯一货物侧口径。
+     */
+    static BigDecimal sumGoodsAmount(SalesOrder order) {
+        BigDecimal total = BigDecimal.ZERO;
+        if (order != null && order.getItems() != null) {
+            for (SalesOrderItem item : order.getItems()) {
+                total = total.add(TradeItemCalculator.safeBigDecimal(item.getAmount()));
+            }
+        }
+        return TradeItemCalculator.scaleAmount(total);
     }
 
     private ItemTotals applyItem(SalesOrder entity,

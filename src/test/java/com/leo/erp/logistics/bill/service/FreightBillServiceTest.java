@@ -550,4 +550,87 @@ class FreightBillServiceTest {
         inOrder.verify(repository).save(entity);
         inOrder.verify(businessOperationEventPublisher).publish(any(), any(), any(), any(), any(), any(), any(), any());
     }
+
+    @Test
+    void create_shouldReturnRefreshedDetailContainingSyncedChargeItems() {
+        when(idGenerator.nextId()).thenReturn(88L);
+        when(repository.existsByBillNoAndDeletedFlagFalse("88")).thenReturn(false);
+        stubCarrier();
+        stubSettlementCompany();
+        when(repository.save(any(FreightBill.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        FreightBill refreshedEntity = new FreightBill();
+        refreshedEntity.setId(88L);
+        refreshedEntity.setBillNo("88");
+        refreshedEntity.setStatus(StatusConstants.DRAFT);
+        when(repository.findByIdAndDeletedFlagFalse(88L)).thenReturn(Optional.of(refreshedEntity));
+        FreightBillResponse mapped = new FreightBillResponse(
+                88L, "88", 1L, "C001", "承运商A", 30L, "结算公司A", null, null,
+                LocalDate.of(2026, 8, 1), new BigDecimal("100"), BigDecimal.TEN, new BigDecimal("1000.00"),
+                StatusConstants.DRAFT, false, null, List.of());
+        when(mapper.toResponse(any(FreightBill.class))).thenReturn(mapped);
+
+        var chargeReq = new com.leo.erp.common.charge.api.DocumentChargeItemRequest(
+                null, "压车费", null, new BigDecimal("250.00"), "元", null);
+        var chargeResp = new com.leo.erp.common.charge.api.DocumentChargeItemResponse(
+                1L, 1, "压车费", null, new BigDecimal("250.00"), "元", null);
+        // 首次 createBill 内部装配时尚未同步（空），sync 之后 refreshedDetail 读到新费用
+        when(documentChargeItemService.list("freight-bill", 88L))
+                .thenReturn(List.of(), List.of(chargeResp));
+        when(documentChargeItemService.sumAmount(List.of())).thenReturn(BigDecimal.ZERO);
+        when(documentChargeItemService.sumAmount(List.of(chargeResp))).thenReturn(new BigDecimal("250.00"));
+
+        FreightBillRequest req = new FreightBillRequest(
+                null, 1L, "C001", "承运商A", null, null, null, null,
+                LocalDate.of(2026, 8, 1), new BigDecimal("100"), null, null,
+                StatusConstants.DRAFT, null, List.of(), List.of(chargeReq), false);
+
+        FreightBillResponse result = service.create(req);
+
+        assertThat(result.chargeItems()).containsExactly(chargeResp);
+        assertThat(result.totalExpenseAmount()).isEqualByComparingTo("250.00");
+        InOrder inOrder = inOrder(documentChargeItemService, repository);
+        inOrder.verify(documentChargeItemService).sync("freight-bill", 88L, List.of(chargeReq));
+        inOrder.verify(repository).flush();
+    }
+
+    @Test
+    void update_shouldReturnRefreshedDetailContainingSyncedChargeItems() {
+        FreightBill entity = new FreightBill();
+        entity.setId(5L);
+        entity.setBillNo("FB001");
+        entity.setStatus(StatusConstants.DRAFT);
+        when(repository.findByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
+        stubCarrier();
+        stubSettlementCompany();
+        when(repository.save(entity)).thenReturn(entity);
+        FreightBillResponse mapped = new FreightBillResponse(
+                5L, "FB001", 1L, "C001", "承运商A", 30L, "结算公司A", null, null,
+                LocalDate.of(2026, 8, 1), new BigDecimal("100"), BigDecimal.TEN, new BigDecimal("1000.00"),
+                StatusConstants.DRAFT, false, null, List.of());
+        when(mapper.toResponse(entity)).thenReturn(mapped);
+
+        var oldCharge = new com.leo.erp.common.charge.api.DocumentChargeItemResponse(
+                1L, 1, "旧费用", null, new BigDecimal("100.00"), "元", null);
+        var newChargeReq = new com.leo.erp.common.charge.api.DocumentChargeItemRequest(
+                null, "新费用", null, new BigDecimal("400.00"), "元", null);
+        var newCharge = new com.leo.erp.common.charge.api.DocumentChargeItemResponse(
+                2L, 1, "新费用", null, new BigDecimal("400.00"), "元", null);
+        when(documentChargeItemService.list("freight-bill", 5L))
+                .thenReturn(List.of(oldCharge), List.of(newCharge));
+        when(documentChargeItemService.sumAmount(List.of(oldCharge))).thenReturn(new BigDecimal("100.00"));
+        when(documentChargeItemService.sumAmount(List.of(newCharge))).thenReturn(new BigDecimal("400.00"));
+
+        FreightBillRequest req = new FreightBillRequest(
+                "FB001", 1L, "C001", "承运商A", null, null, null, null,
+                LocalDate.of(2026, 8, 1), new BigDecimal("100"), null, null,
+                StatusConstants.DRAFT, null, List.of(), List.of(newChargeReq), false);
+
+        FreightBillResponse result = service.update(5L, req);
+
+        assertThat(result.chargeItems()).containsExactly(newCharge);
+        assertThat(result.totalExpenseAmount()).isEqualByComparingTo("400.00");
+        InOrder inOrder = inOrder(documentChargeItemService, repository);
+        inOrder.verify(documentChargeItemService).sync("freight-bill", 5L, List.of(newChargeReq));
+        inOrder.verify(repository).flush();
+    }
 }

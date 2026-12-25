@@ -200,4 +200,69 @@ class PurchaseOrderServiceTest {
         verify(purchaseOrderRepository, never()).save(any(PurchaseOrder.class));
         verifyNoInteractions(supplierResolver, purchaseOrderAuditPublisher);
     }
+
+    @Test
+    void create_shouldSyncChargesRecalculateTotalAndReturnRefreshedDetail() {
+        when(snowflakeIdGenerator.nextId()).thenReturn(88L);
+        when(purchaseOrderRepository.existsByOrderNoAndDeletedFlagFalse("88")).thenReturn(false);
+        when(supplierResolver.requireMasterSupplier(1L, "SUP001", "供应商A"))
+                .thenReturn(new PurchaseOrderSupplierResolver.SupplierIdentity(1L, "SUP001", "供应商A"));
+        when(supplierResolver.requireSettlementCompany(2L))
+                .thenReturn(new PurchaseOrderSupplierResolver.SettlementCompanySnapshot(2L, "结算公司A"));
+        PurchaseOrder persisted = order(StatusConstants.DRAFT);
+        persisted.setId(88L);
+        persisted.setVersion(1L);
+        when(purchaseOrderRepository.saveAndFlush(any(PurchaseOrder.class))).thenReturn(persisted);
+        when(purchaseOrderRepository.findByIdAndDeletedFlagFalse(88L)).thenReturn(Optional.of(persisted));
+        PurchaseOrderResponse staleCreated = mock(PurchaseOrderResponse.class);
+        when(staleCreated.id()).thenReturn(88L);
+        PurchaseOrderResponse refreshed = mock(PurchaseOrderResponse.class);
+        when(queryService.toDetailResponse(persisted)).thenReturn(staleCreated, refreshed);
+
+        var charge = new com.leo.erp.common.charge.api.DocumentChargeItemRequest(
+                null, "吊装费", null, new java.math.BigDecimal("300.00"), "元", null);
+        PurchaseOrderRequest request = new PurchaseOrderRequest(
+                null, 1L, "SUP001", "供应商A", LocalDateTime.of(2026, 8, 1, 0, 0),
+                "采购员A", 2L, StatusConstants.DRAFT, null, List.of(), List.of(charge), false);
+
+        PurchaseOrderResponse result = service.create(request);
+
+        assertThat(result).isSameAs(refreshed);
+        InOrder inOrder = inOrder(purchaseOrderApplyService, purchaseOrderRepository, queryService);
+        inOrder.verify(purchaseOrderApplyService).syncChargeItems(88L, List.of(charge));
+        inOrder.verify(purchaseOrderApplyService).recalculateTotalAmount(persisted);
+        inOrder.verify(purchaseOrderRepository).flush();
+        inOrder.verify(queryService).toDetailResponse(persisted);
+    }
+
+    @Test
+    void update_shouldRecalculateTotalAmountAuthoritativelyAfterChargeSync() {
+        PurchaseOrder entity = order(StatusConstants.DRAFT);
+        entity.setVersion(2L);
+        when(purchaseOrderRepository.findByIdAndDeletedFlagFalse(5L)).thenReturn(Optional.of(entity));
+        when(supplierResolver.requireMasterSupplier(1L, "SUP001", "供应商A"))
+                .thenReturn(new PurchaseOrderSupplierResolver.SupplierIdentity(1L, "SUP001", "供应商A"));
+        when(supplierResolver.requireSettlementCompany(2L))
+                .thenReturn(new PurchaseOrderSupplierResolver.SettlementCompanySnapshot(2L, "结算公司A"));
+        when(purchaseOrderRepository.saveAndFlush(entity)).thenReturn(entity);
+        PurchaseOrderResponse intermediate = mock(PurchaseOrderResponse.class);
+        PurchaseOrderResponse refreshed = mock(PurchaseOrderResponse.class);
+        when(queryService.toDetailResponse(entity)).thenReturn(intermediate, refreshed);
+
+        var charge = new com.leo.erp.common.charge.api.DocumentChargeItemRequest(
+                null, "运费", null, new java.math.BigDecimal("200.00"), "元", null);
+        PurchaseOrderRequest request = new PurchaseOrderRequest(
+                "PO001", 1L, "SUP001", "供应商A", LocalDateTime.of(2026, 8, 1, 0, 0),
+                "采购员A", 2L, StatusConstants.DRAFT, null, List.of(), List.of(charge), false);
+
+        PurchaseOrderResponse result = service.update(5L, request, 2L);
+
+        assertThat(result).isSameAs(refreshed);
+        verify(purchaseOrderApplyService, never()).chargeTotal(5L);
+        InOrder inOrder = inOrder(purchaseOrderApplyService, purchaseOrderRepository, queryService);
+        inOrder.verify(purchaseOrderApplyService).syncChargeItems(5L, List.of(charge));
+        inOrder.verify(purchaseOrderApplyService).recalculateTotalAmount(entity);
+        inOrder.verify(purchaseOrderRepository).flush();
+        inOrder.verify(queryService).toDetailResponse(entity);
+    }
 }

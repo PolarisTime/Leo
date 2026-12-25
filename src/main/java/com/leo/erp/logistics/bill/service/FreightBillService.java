@@ -142,20 +142,20 @@ public class FreightBillService {
                 request.audit() ? copyRequestWithStatus(request, StatusConstants.DRAFT) : request);
         documentChargeItemService.sync(MODULE_KEY, created.id(), request.chargeItems());
         if (request.audit()) {
-            return updateStatus(created.id(), StatusConstants.AUDITED);
+            updateStatus(created.id(), StatusConstants.AUDITED);
         }
-        return created;
+        return refreshedDetail(created.id());
     }
 
     @Transactional
     public FreightBillResponse update(Long id, FreightBillRequest request) {
-        FreightBillResponse updated = updateBill(id,
+        updateBill(id,
                 request.audit() ? copyRequestWithStatus(request, StatusConstants.DRAFT) : request);
         documentChargeItemService.sync(MODULE_KEY, id, request.chargeItems());
         if (request.audit()) {
-            return updateStatus(id, StatusConstants.AUDITED);
+            updateStatus(id, StatusConstants.AUDITED);
         }
-        return updated;
+        return refreshedDetail(id);
     }
 
     @Transactional
@@ -539,6 +539,15 @@ public class FreightBillService {
 
     protected FreightBillResponse toSavedResponse(FreightBill entity) {
         return toDetailResponse(entity);
+    }
+
+    /**
+     * 写路径收尾：在附加费用同步与审核分支之后 flush 并重新装配详情，
+     * 保证响应中的 chargeItems、totalExpenseAmount 与实体持久态一致。
+     */
+    private FreightBillResponse refreshedDetail(Long id) {
+        repository.flush();
+        return toDetailResponse(requireEntity(id));
     }
 
     private FreightBill requireEntity(Long id) {

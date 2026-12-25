@@ -73,21 +73,20 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     /**
      * 查询未完成采购且尚未被销售订单引用的订单。
      * 跨模块来源关系通过 JPQL 实体名表达，避免 purchase 直接依赖 sales 内部类型。
+     *
+     * <p>删除筛选与 Specification 路径（{@code Specs.documentStatus}）保持同一语义：
+     * 已删除（{@code DELETED}/旧中文「已删除」）由调用方归一化为 {@code deletedOnly = true}，
+     * 映射到 {@code deletedFlag = true}，而非把删除态当作 {@code status} 字段值。</p>
      */
     @Query("""
             select purchaseOrder
             from PurchaseOrder purchaseOrder
             where purchaseOrder.status <> :completedStatus
-              /*
-               * 状态筛选与 Specification 路径（Specs.documentStatus）保持同一语义：
-               * 「已删除」是 deleted_flag 的条件，不是 status 的取值 —— 删除只置标记、不改 status，
-               * 因此写成 status = '已删除' 恒不成立，会让该筛选在此路径下静默失效。
-               */
-              and (:status is null
-                   or (:status = '已删除' and purchaseOrder.deletedFlag = true)
-                   or (:status <> '已删除' and purchaseOrder.deletedFlag = false
-                       and purchaseOrder.status = :status))
-              and (:status = '已删除' or purchaseOrder.deletedFlag = false)
+              and (
+                    (:deletedOnly = true and purchaseOrder.deletedFlag = true)
+                    or (:deletedOnly = false and purchaseOrder.deletedFlag = false
+                        and (:status is null or purchaseOrder.status = :status))
+              )
               and (:supplierId is null or purchaseOrder.supplierId = :supplierId)
               and (:supplierName is null or purchaseOrder.supplierName = :supplierName)
               and (:settlementCompanyId is null
@@ -130,6 +129,7 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
             @Param("supplierId") Long supplierId,
             @Param("supplierName") String supplierName,
             @Param("settlementCompanyId") Long settlementCompanyId,
+            @Param("deletedOnly") boolean deletedOnly,
             @Param("status") String status,
             @Param("startDate") LocalDateTime startDate,
             @Param("endDateExclusive") LocalDateTime endDateExclusive,

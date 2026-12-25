@@ -12,6 +12,7 @@ import com.leo.erp.common.service.CrudStatusGuard;
 import com.leo.erp.common.support.SnowflakeIdGenerator;
 import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.common.support.StatusTransition;
+import com.leo.erp.common.support.TradeItemCalculator;
 import com.leo.erp.common.transaction.OptimisticLockRetryExecutor;
 import com.leo.erp.common.web.ResourceVersionPrecondition;
 import com.leo.erp.sales.order.config.SalesOrderRetryProperties;
@@ -120,11 +121,14 @@ public class SalesOrderService {
     public SalesOrderResponse create(SalesOrderRequest request) {
         SalesOrderResponse created = createOrder(
                 request.audit() ? withStatus(request, StatusConstants.DRAFT) : request);
-        applyChargeTotal(created.id(), BigDecimal.ZERO);
+        documentChargeItemService.sync(MODULE_KEY, created.id(), request.chargeItems());
+        recalculateTotalAmount(created.id());
         if (request.audit()) {
-            return updateStatus(created.id(), StatusConstants.AUDITED);
+            updateStatus(created.id(), StatusConstants.AUDITED);
         }
-        return created;
+        // 新建路径同样在费用同步、合计重算与审核分支之后 flush 并重新装配，
+        // 避免客户端拿到旧 @Version、空 chargeItems 或未含附加费用的 totalAmount。
+        return refreshedDetail(created.id());
     }
 
     /**
@@ -156,12 +160,10 @@ public class SalesOrderService {
      * {@link #update} 的整段写逻辑（在执行器开启的事务内运行，可被完整重放）。
      */
     private SalesOrderResponse doUpdate(Long id, SalesOrderRequest request, Long expectedVersion) {
-        BigDecimal previousExpenseTotal = documentChargeItemService
-                .sumAmount(documentChargeItemService.list(MODULE_KEY, id));
         updateOrder(id, request.audit() ? withStatus(request, StatusConstants.DRAFT) : request,
                 expectedVersion);
         documentChargeItemService.sync(MODULE_KEY, id, request.chargeItems());
-        applyChargeTotal(id, previousExpenseTotal);
+        recalculateTotalAmount(id);
         if (request.audit()) {
             updateStatus(id, StatusConstants.AUDITED);
         }
@@ -189,8 +191,10 @@ public class SalesOrderService {
         // 交付核定端点不在本轮「订单版本前置条件」覆盖范围（它只做状态迁移 + 保存，
         // 不承诺整体替换语义），因此这里不传期望版本；若后续纳入，把 expectedVersion 一并透传即可。
         updateOrder(id, withStatus(request, StatusConstants.DELIVERY_VERIFICATION), null);
+        documentChargeItemService.sync(MODULE_KEY, id, request.chargeItems());
         // 应用交付核定所选价格规定: 校验归属、快照到单据、记录项目上次使用。
         SalesOrder order = requireEntity(id);
+        recalculateTotalAmount(order, id);
         priceRuleService.applyPriceRule(order, request.priceRuleId());
         // 取价过程快照: 记录本次按哪个基准日/实际取价日/时段赋价, 历史单据不随项目配置变更而失真。
         priceRuleService.applyPricingSnapshot(order, request);
@@ -304,7 +308,8 @@ public class SalesOrderService {
 
     /**
      * 字段级写权限校验：无 {@code sales-orders:update:unit-price} 时，禁止在更新中改动
-     * 既有明细的单价；新增行（无 id）不在本次校验内（其定价受 create 权限约束）。
+     * 既有明细的单价，也禁止通过省略或伪造明细 {@code id}（删旧加新/新增非零单价行）绕过单价写权限；
+     * 允许保持既有明细 {@code id} 与原单价不变的常规编辑，以及新增单价为 0（待定价）的明细行。
      */
     private void assertUnitPriceChangeAllowed(SalesOrder entity, SalesOrderRequest request) {
         if (permissionChecker.has(PermissionCodes.SALES_ORDERS_UPDATE_UNIT_PRICE)) {
@@ -316,18 +321,25 @@ public class SalesOrderService {
         Map<Long, BigDecimal> existingPriceById = new HashMap<>();
         for (SalesOrderItem item : entity.getItems()) {
             if (item.getId() != null) {
-                existingPriceById.put(item.getId(), item.getUnitPrice());
+                existingPriceById.put(
+                        item.getId(),
+                        item.getUnitPrice() == null ? BigDecimal.ZERO : item.getUnitPrice()
+                );
             }
         }
         for (SalesOrderItemRequest item : request.items()) {
-            if (item == null || item.id() == null) {
-                continue;
-            }
-            BigDecimal previous = existingPriceById.get(item.id());
-            if (previous == null) {
+            if (item == null) {
                 continue;
             }
             BigDecimal next = item.unitPrice() == null ? BigDecimal.ZERO : item.unitPrice();
+            if (item.id() == null || !existingPriceById.containsKey(item.id())) {
+                if (next.compareTo(BigDecimal.ZERO) != 0) {
+                    throw new AccessDeniedException(
+                            "缺少权限: " + PermissionCodes.SALES_ORDERS_UPDATE_UNIT_PRICE);
+                }
+                continue;
+            }
+            BigDecimal previous = existingPriceById.get(item.id());
             if (previous.compareTo(next) != 0) {
                 throw new AccessDeniedException(
                         "缺少权限: " + PermissionCodes.SALES_ORDERS_UPDATE_UNIT_PRICE);
@@ -433,16 +445,18 @@ public class SalesOrderService {
     }
 
     /**
-     * 单据总金额 = 货物明细小计 + 附加费用小计；totalWeight 永远仅货物。
-     * 以「sync 前已落库的费用合计」做差额校正，避免二次保存重复计费。
+     * 单据总金额唯一权威公式：totalAmount = sum(货物明细金额) + sum(附加费用金额)；totalWeight 永远仅货物。
+     * 直接按当前货物明细与已同步附加费用全量重算，避免差额扣减导致重复扣除旧费用。
      */
-    private void applyChargeTotal(Long orderId, BigDecimal previousExpenseTotal) {
-        SalesOrder order = requireEntity(orderId);
-        BigDecimal currentExpense = documentChargeItemService
-                .sumAmount(documentChargeItemService.list(MODULE_KEY, orderId));
-        order.setTotalAmount(order.getTotalAmount()
-                .subtract(previousExpenseTotal)
-                .add(currentExpense));
+    private void recalculateTotalAmount(Long orderId) {
+        recalculateTotalAmount(requireEntity(orderId), orderId);
+    }
+
+    private void recalculateTotalAmount(SalesOrder order, Long orderId) {
+        BigDecimal goodsTotal = SalesOrderApplyService.sumGoodsAmount(order);
+        BigDecimal currentExpense = TradeItemCalculator.safeBigDecimal(
+                documentChargeItemService.sumAmount(documentChargeItemService.list(MODULE_KEY, orderId)));
+        order.setTotalAmount(TradeItemCalculator.scaleAmount(goodsTotal.add(currentExpense)));
     }
 
     private SalesOrderRequest withStatus(SalesOrderRequest request, String status) {

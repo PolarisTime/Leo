@@ -21,7 +21,6 @@ import com.leo.erp.purchase.order.repository.PurchaseOrderRepository;
 import com.leo.erp.purchase.order.web.dto.PurchaseOrderImportCandidateResponse;
 import com.leo.erp.purchase.order.web.dto.PurchaseOrderRequest;
 import com.leo.erp.purchase.order.web.dto.PurchaseOrderResponse;
-import java.math.BigDecimal;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -113,11 +112,13 @@ public class PurchaseOrderService {
         PurchaseOrderResponse created = createOrder(
                 request.audit() ? withStatus(request, StatusConstants.DRAFT) : request);
         purchaseOrderApplyService.syncChargeItems(created.id(), request.chargeItems());
-        purchaseOrderApplyService.adjustTotalAmount(requireEntity(created.id()), BigDecimal.ZERO);
+        purchaseOrderApplyService.recalculateTotalAmount(requireEntity(created.id()));
         if (request.audit()) {
-            return updateStatus(created.id(), StatusConstants.AUDITED);
+            updateStatus(created.id(), StatusConstants.AUDITED);
         }
-        return created;
+        // 新建路径同样在费用同步、合计重算与审核分支之后 flush 并重新装配，
+        // 避免客户端拿到旧 @Version、空 chargeItems 或未含附加费用的 totalAmount。
+        return refreshedDetail(created.id());
     }
 
     /**
@@ -129,11 +130,10 @@ public class PurchaseOrderService {
      */
     @Transactional
     public PurchaseOrderResponse update(Long id, PurchaseOrderRequest request, Long expectedVersion) {
-        BigDecimal previousExpenseTotal = purchaseOrderApplyService.chargeTotal(id);
         updateOrder(id, request.audit() ? withStatus(request, StatusConstants.DRAFT) : request,
                 expectedVersion);
         purchaseOrderApplyService.syncChargeItems(id, request.chargeItems());
-        purchaseOrderApplyService.adjustTotalAmount(requireEntity(id), previousExpenseTotal);
+        purchaseOrderApplyService.recalculateTotalAmount(requireEntity(id));
         if (request.audit()) {
             updateStatus(id, StatusConstants.AUDITED);
         }
@@ -281,6 +281,7 @@ public class PurchaseOrderService {
                 request.status(),
                 request.remark(),
                 request.items(),
+                request.chargeItems(),
                 request.audit()
         );
     }

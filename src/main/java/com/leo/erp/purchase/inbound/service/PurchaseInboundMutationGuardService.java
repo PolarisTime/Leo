@@ -106,6 +106,11 @@ public class PurchaseInboundMutationGuardService {
     void prepareStatusTransition(PurchaseInbound inbound, String currentStatus, String nextStatus) {
         if (PurchaseInboundSourceStatusGuard.isReverseStatusTransition(currentStatus, nextStatus)) {
             purchaseInboundSourceStatusGuard.lockReverseReferenceSources(inbound);
+        } else if (inbound.getId() != null) {
+            // 审核（含部分入库审核）必须先按全局锁序锁本入库单（rank 20），再锁来源采购订单明细（rank 30/31），
+            // 防止「先锁 PO 后 flush 入库单」与「先锁入库单后锁 PO」并发形成 AB-BA 死锁。
+            sourceAllocationLockService.lockDocumentSources(
+                    List.of(inbound.getId()), List.of(), List.of(), List.of());
         }
         lockSourcePurchaseOrderItems(inbound, null);
         if (!StatusConstants.DRAFT.equals(nextStatus)) {
