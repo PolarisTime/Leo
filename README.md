@@ -4,8 +4,8 @@ Leo 是钢材贸易 ERP 的后端服务，负责身份认证、业务单据、�
 
 ## 技术栈
 
-- Java 21
-- Spring Boot 3.5
+- Java 25
+- Spring Boot 4.2
 - Spring Security
 - Spring Data JPA
 - PostgreSQL + Flyway
@@ -26,7 +26,7 @@ Leo 是钢材贸易 ERP 的后端服务，负责身份认证、业务单据、�
 
 ## 环境要求
 
-- Java 21+
+- Java 25+
 - Maven 3.9+
 - PostgreSQL 16+
 - Redis 6+

@@ -31,8 +31,22 @@ load_workspace_env() {
   fi
 }
 
+resolve_default_java_home() {
+  local candidate
+  for candidate in /usr/lib/jvm/java-25-openjdk-amd64 /usr/lib/jvm/java-25-openjdk; do
+    if [[ -x "$candidate/bin/java" ]]; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+  printf '%s\n' "/usr/lib/jvm/java-25-openjdk"
+}
+
 set_backend_common_defaults() {
-  export JAVA_HOME="${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}"
+  if [[ -z "${JAVA_HOME:-}" ]]; then
+    JAVA_HOME="$(resolve_default_java_home)"
+  fi
+  export JAVA_HOME
   export SERVER_PORT="${SERVER_PORT:-11211}"
 
   export SPRING_DATASOURCE_HOST="${SPRING_DATASOURCE_HOST:-localhost}"

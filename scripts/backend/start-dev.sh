@@ -12,7 +12,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 
 if [[ ! -x "$JAVA_HOME/bin/java" ]]; then
   echo "JAVA_HOME 无效: $JAVA_HOME" >&2
-  echo "请设置可用的 Java 21 路径后重试。" >&2
+  echo "请设置可用的 Java 25 路径后重试。" >&2
   exit 1
 fi
 

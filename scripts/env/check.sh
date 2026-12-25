@@ -13,6 +13,10 @@ esac
 # shellcheck disable=SC1090
 source "$SCRIPT_DIR/$RUNTIME_ENV.sh"
 
+if [[ -n "${JAVA_HOME:-}" ]]; then
+  export PATH="$JAVA_HOME/bin:$PATH"
+fi
+
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'; NC='\033[0m'
 PASS=0; WARN=0; FAIL=0
 
@@ -28,10 +32,10 @@ check "Java 版本"
 JAVA_VERSION_OUTPUT="$(java -version 2>&1)"
 JAVA_VER=$(awk 'NR == 1 { if (match($0, /[0-9]+/)) print substr($0, RSTART, RLENGTH); exit }' <<< "$JAVA_VERSION_OUTPUT")
 JAVA_VER="${JAVA_VER:-0}"
-if [[ "$JAVA_VER" -ge 21 ]]; then
+if [[ "$JAVA_VER" -ge 25 ]]; then
   ok "Java $JAVA_VER"
 else
-  fail "需要 Java 21+，当前为 $JAVA_VER"
+  fail "需要 Java 25+，当前为 $JAVA_VER"
 fi
 
 check "可用内存"

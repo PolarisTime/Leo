@@ -99,7 +99,7 @@ psql -d leo_rehearsal -Atc "SELECT count(*) FROM st_customer_statement;"
 
 ```bash
 cd /home/instance/Gemini/leo
-MVN_FLYWAY="mvn -q org.flywaydb:flyway-maven-plugin:11.20.3"
+MVN_FLYWAY="mvn -q org.flywaydb:flyway-maven-plugin:12.11.0"
 
 # 信息与校验（先对副本）
 $MVN_FLYWAY:info \

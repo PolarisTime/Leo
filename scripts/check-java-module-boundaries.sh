@@ -28,6 +28,10 @@ usage() {
 trap 'handle_error "$LINENO"' ERR
 trap cleanup EXIT
 
+if [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/java" ]]; then
+  export PATH="$JAVA_HOME/bin:$PATH"
+fi
+
 for command_name in java javac mvn; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
     printf 'Required command is unavailable: %s\n' "$command_name" >&2

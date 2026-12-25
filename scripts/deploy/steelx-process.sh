@@ -100,8 +100,13 @@ build_java_command() {
     return 1
   fi
 
+  local java_bin="java"
+  if [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME%/}/bin/java" ]]; then
+    java_bin="${JAVA_HOME%/}/bin/java"
+  fi
+
   JAVA_COMMAND=(
-    java
+    "$java_bin"
     -Xms512m -Xmx2g
     -XX:+UseG1GC
     -XX:MaxGCPauseMillis=200
