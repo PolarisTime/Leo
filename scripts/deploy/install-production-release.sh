@@ -335,6 +335,71 @@ prune_old_releases() {
   done
 }
 
+prune_unused_dependencies() {
+  local deps_dir="$1"
+  local rels_dir="$2"
+  local current_target="$3"
+  local previous_target="$4"
+  [[ -d "$deps_dir" ]] || return 0
+
+  local -A referenced_bundles=()
+  if [[ -n "${DEPENDENCY_BUNDLE_ID:-}" ]]; then
+    referenced_bundles["$DEPENDENCY_BUNDLE_ID"]=1
+  fi
+
+  local -a candidate_dirs=()
+  local rel_dir
+  if [[ -d "$rels_dir" ]]; then
+    while IFS= read -r rel_dir; do
+      [[ -n "$rel_dir" ]] && candidate_dirs+=("$rel_dir")
+    done < <(find "$rels_dir" -mindepth 1 -maxdepth 1 -type d)
+  fi
+  if [[ -n "$current_target" && -d "$current_target" ]]; then
+    candidate_dirs+=("$current_target")
+  fi
+  if [[ -n "$previous_target" && -d "$previous_target" ]]; then
+    candidate_dirs+=("$previous_target")
+  fi
+
+  local marker_file bundle_id lib_link lib_target
+  for rel_dir in "${candidate_dirs[@]}"; do
+    for marker_file in "$rel_dir/dependency-bundle.id" "$rel_dir/backend/dependency-bundle.id"; do
+      if [[ -f "$marker_file" ]]; then
+        bundle_id="$(tr -d '\r\n' < "$marker_file")"
+        if [[ "$bundle_id" =~ ^[0-9a-f]{64}$ ]]; then
+          referenced_bundles["$bundle_id"]=1
+        fi
+      fi
+    done
+    for lib_link in "$rel_dir/lib" "$rel_dir/backend/lib"; do
+      if [[ -L "$lib_link" ]]; then
+        lib_target="$(readlink -f "$lib_link" 2>/dev/null || true)"
+        if [[ "$lib_target" == "$deps_dir"/* ]]; then
+          bundle_id="${lib_target#"$deps_dir"/}"
+          bundle_id="${bundle_id%%/*}"
+          if [[ -n "$bundle_id" ]]; then
+            referenced_bundles["$bundle_id"]=1
+          fi
+        fi
+      fi
+    done
+  done
+
+  local dep_dir dep_name
+  while IFS= read -r dep_dir; do
+    [[ -n "$dep_dir" ]] || continue
+    dep_name="$(basename "$dep_dir")"
+    if [[ ! "$dep_name" =~ ^[0-9a-f]{64}$ ]]; then
+      continue
+    fi
+    if [[ -n "${referenced_bundles[$dep_name]:-}" ]]; then
+      continue
+    fi
+    echo "清理未被引用的依赖 bundle: $dep_name"
+    rm -rf -- "$dep_dir"
+  done < <(find "$deps_dir" -mindepth 1 -maxdepth 1 -type d)
+}
+
 echo "准备发布: $release_id"
 mkdir -p "$release_dir"
 tar -xzf "$ARCHIVE" -C "$release_dir"
@@ -395,7 +460,10 @@ fi
 
 run_hook "post-deploy.sh"
 
-prune_old_releases "$releases_dir" "$(readlink -f "$current_link")" "$(readlink -f "$previous_link" 2>/dev/null || true)"
+current_resolved_target="$(readlink -f "$current_link")"
+previous_resolved_target="$(readlink -f "$previous_link" 2>/dev/null || true)"
+prune_old_releases "$releases_dir" "$current_resolved_target" "$previous_resolved_target"
+prune_unused_dependencies "$dependencies_dir" "$releases_dir" "$current_resolved_target" "$previous_resolved_target"
 
 cleanup_files=("$ARCHIVE")
 if [[ -n "$SHA256_FILE" ]]; then

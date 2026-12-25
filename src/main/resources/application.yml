@@ -19,6 +19,8 @@ server:
       prefix: access
       suffix: .log
       buffered: false
+      # 访问日志按天滚动后的保留天数（默认 -1 永不清理），与业务日志 30 天保留期对齐
+      max-days: ${LEO_ACCESS_LOG_MAX_DAYS:30}
       # %{X-Trace-Id}o 读取 TraceIdFilter 回写的响应头, 按 traceId 关联业务日志
       pattern: '%{yyyy-MM-dd HH:mm:ss.SSS}t %{X-Trace-Id}o %a "%r" %s %b %Dms'
 
@@ -330,6 +332,7 @@ leo:
     require-resource-version: ${LEO_RECEIPT_REQUIRE_RESOURCE_VERSION:true}
   # 供应商价格表实时协作(Node 边车 leo/collab-server)的票据配置
   collab:
+    enabled: ${LEO_COLLAB_ENABLED:true}
     # 下发给前端的 WebSocket 接入地址(浏览器直连或经 nginx 反代到 /collab)
     url: ${LEO_COLLAB_URL:ws://127.0.0.1:11212/collab}
     # HS256 共享密钥, 必须与边车 COLLAB_JWT_SECRET 一致;
