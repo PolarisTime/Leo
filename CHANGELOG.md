@@ -1,3 +1,20 @@
+## [19.7.1](https://github.com/PolarisTime/Leo/compare/v19.7.0...v19.7.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **audit:** 过滤高频偏好与编辑锁噪声日志、加固报单锁校验并补齐中文操作日志 ([a04495d](https://github.com/PolarisTime/Leo/commit/a04495dfbd34aa11ec250e5c81e0abc5da7c864f))
+* **collab:** 加固协作边车锁校验、基线同步、增量恢复、连接池安全停机与生产密钥校验 ([f9b305f](https://github.com/PolarisTime/Leo/commit/f9b305fcc306817b279027905fd71e0e2096edfe))
+* **inventory,finance:** 修复库存回填咨询锁自死锁、防反审核负库存与收付款死锁并重建财务索引 ([0233bf0](https://github.com/PolarisTime/Leo/commit/0233bf0559154e6756d8d121060ad35c655a7d1e))
+* **market:** 使用AtomicLong替代volatile自增以通过SpotBugs检查 ([9d96d11](https://github.com/PolarisTime/Leo/commit/9d96d113f8ffbf0e6e6dc800551b5ff50678f387))
+* **security:** 修复密码日志明文脱敏、补齐反审核与全局搜索RBAC守卫及幂等版本头 ([984a00d](https://github.com/PolarisTime/Leo/commit/984a00d827694362289039a3663bae4c381fce5b))
+* **trade:** 统一购销与物流附加费用总额公式、补齐单价权限与采购状态码 ([d227037](https://github.com/PolarisTime/Leo/commit/d227037b687399d44e6005b03bcef944ac2df9d1))
+
+
+### Performance Improvements
+
+* **market,master,print:** 优化行情同步解析批写、商品导入防毒化、项目缓存及打印性能 ([84a105a](https://github.com/PolarisTime/Leo/commit/84a105ab33362ef5bb7a3ebf7f652558eaae4a40))
+
 # [19.7.0](https://github.com/PolarisTime/Leo/compare/v19.6.0...v19.7.0) (2026-12-01)
 
 
