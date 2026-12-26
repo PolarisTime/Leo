@@ -1,5 +1,6 @@
 package com.leo.erp.master.material.service;
 
+import com.leo.erp.common.support.ProductLengthNormalizer;
 import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.master.material.domain.MaterialTypes;
 import com.leo.erp.master.api.MaterialQuery;
@@ -40,7 +41,8 @@ public class MaterialQueryService implements MaterialQuery {
                         material.getMaterial(),
                         material.getCategory(),
                         material.getSpec(),
-                        material.getLength()))
+                        ProductLengthNormalizer.normalizeMaterialLength(
+                                material.getCategory(), material.getLength())))
                 .toList();
     }
 }

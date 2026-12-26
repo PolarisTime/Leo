@@ -218,6 +218,48 @@ class MaterialSpreadsheetImportServiceTest {
         verify(materialDictionaryCache, never()).evictAll();
     }
 
+    @Test
+    void reimportBlankLengthCoilShouldCreateThenSkipWithoutDuplicateError() {
+        List<Material> persisted = new java.util.ArrayList<>();
+        when(materialRepository.save(any(Material.class))).thenAnswer(invocation -> {
+            Material saved = invocation.getArgument(0);
+            persisted.removeIf(existing -> existing.getId().equals(saved.getId()));
+            persisted.add(saved);
+            return saved;
+        });
+        when(materialRepository.findActiveIdentityCandidates(anyCollection(), anyCollection(), anyCollection()))
+                .thenAnswer(invocation -> List.copyOf(persisted));
+        when(materialRepository.findByMaterialCodeIn(anyCollection()))
+                .thenAnswer(invocation -> List.copyOf(persisted));
+
+        MaterialImportDTO blankLengthCoil = dto(
+                null, "永钢", "HRB400E", "盘螺", "8", "", "吨", "件", "2.1", "0", "0", null);
+
+        MaterialSpreadsheetImportService.SpreadsheetImportResult first =
+                service.importRows(List.of(blankLengthCoil));
+        assertThat(first.createdCount()).isEqualTo(1);
+        assertThat(first.failCount()).isZero();
+        assertThat(persisted).singleElement()
+                .extracting(Material::getLength)
+                .isEqualTo("-");
+
+        // 同条空定尺盘螺再次导入（不带编码 & 带编码）均应精确命中并 SKIPPED，不得报重复或误判 UPDATED
+        MaterialSpreadsheetImportService.SpreadsheetImportResult secondWithoutCode =
+                service.importRows(List.of(blankLengthCoil));
+        assertThat(secondWithoutCode.skippedCount()).isEqualTo(1);
+        assertThat(secondWithoutCode.updatedCount()).isZero();
+        assertThat(secondWithoutCode.failCount()).isZero();
+
+        String generatedCode = persisted.getFirst().getMaterialCode();
+        MaterialImportDTO sameWithCode = dto(
+                generatedCode, "永钢", "HRB400E", "盘螺", "8", "  ", "吨", "件", "2.1", "0", "0", null);
+        MaterialSpreadsheetImportService.SpreadsheetImportResult thirdWithCode =
+                service.importRows(List.of(sameWithCode));
+        assertThat(thirdWithCode.skippedCount()).isEqualTo(1);
+        assertThat(thirdWithCode.updatedCount()).isZero();
+        assertThat(thirdWithCode.failCount()).isZero();
+    }
+
     private MaterialCategory activeCategory(String name) {
         MaterialCategory category = new MaterialCategory();
         category.setCategoryName(name);

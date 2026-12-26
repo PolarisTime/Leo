@@ -1,8 +1,13 @@
 package com.leo.erp.master.supplier.service;
 
 import com.leo.erp.common.support.StatusConstants;
+import com.leo.erp.master.api.SupplierQuery;
 import com.leo.erp.master.api.SupplierQuery.SupplierSnapshot;
 import com.leo.erp.master.supplier.domain.entity.Supplier;
+import com.leo.erp.master.supplier.domain.entity.SupplierBrand;
+import com.leo.erp.master.supplier.domain.entity.SupplierBrandSpec;
+import com.leo.erp.master.supplier.repository.SupplierBrandRepository;
+import com.leo.erp.master.supplier.repository.SupplierBrandSpecRepository;
 import com.leo.erp.master.supplier.repository.SupplierRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -11,19 +16,29 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * SupplierQueryService 极端情况测试：映射完整性、列表保序、查询未命中返回 empty。
+ * SupplierQueryService 极端情况测试：映射完整性、列表保序、查询未命中返回 empty、批量准入范围查询。
  */
 @ExtendWith(MockitoExtension.class)
 class SupplierQueryServiceTest {
 
     @Mock
     private SupplierRepository repository;
+
+    @Mock
+    private SupplierBrandRepository supplierBrandRepository;
+
+    @Mock
+    private SupplierBrandSpecRepository supplierBrandSpecRepository;
 
     @InjectMocks
     private SupplierQueryService service;
@@ -134,5 +149,57 @@ class SupplierQueryServiceTest {
                 .thenReturn(List.of());
 
         assertThat(service.findActiveByNameOrderByCode("不存在")).isEmpty();
+    }
+
+    // ---------- findQuoteScopesByIds ----------
+
+    @Test
+    void findQuoteScopesByIds_batchesBrandsAndNormalizesSpecWhitelists() {
+        SupplierBrand s1Zhongtian = brand(101L, 1L, "中天");
+        SupplierBrand s1Shagang = brand(102L, 1L, "沙钢");
+        when(supplierBrandRepository.findBySupplierIdInAndDeletedFlagFalseOrderBySupplierIdAscBrandNameAsc(
+                Set.of(1L, 2L)))
+                .thenReturn(List.of(s1Zhongtian, s1Shagang));
+
+        SupplierBrandSpec rebarSpec = spec(101L, "直条", "HRB400E", 12, "9米");
+        SupplierBrandSpec coilSpec = spec(101L, "盘螺", "HRB400E", 8, "");
+        when(supplierBrandSpecRepository.findBySupplierBrandIdInAndDeletedFlagFalse(Set.of(101L, 102L)))
+                .thenReturn(List.of(rebarSpec, coilSpec));
+
+        Map<Long, SupplierQuery.SupplierQuoteScope> scopes = service.findQuoteScopesByIds(List.of(1L, 2L, 1L));
+
+        assertThat(scopes).containsKeys(1L, 2L);
+        SupplierQuery.SupplierQuoteScope scope1 = scopes.get(1L);
+        assertThat(scope1.activeBrands()).containsExactlyInAnyOrder("中天", "沙钢");
+        assertThat(scope1.brandSpecWhitelists()).containsOnlyKeys("中天");
+        assertThat(scope1.brandSpecWhitelists().get("中天")).containsExactlyInAnyOrder(
+                new SupplierQuery.BrandSpecKey("螺纹钢", "HRB400E", 12, "9米"),
+                new SupplierQuery.BrandSpecKey("盘螺", "HRB400E", 8, "-"));
+
+        assertThat(scopes.get(2L).activeBrands()).isEmpty();
+        assertThat(scopes.get(2L).brandSpecWhitelists()).isEmpty();
+
+        verify(supplierBrandRepository, times(1))
+                .findBySupplierIdInAndDeletedFlagFalseOrderBySupplierIdAscBrandNameAsc(Set.of(1L, 2L));
+        verify(supplierBrandSpecRepository, times(1))
+                .findBySupplierBrandIdInAndDeletedFlagFalse(Set.of(101L, 102L));
+    }
+
+    private static SupplierBrand brand(Long id, Long supplierId, String brandName) {
+        SupplierBrand brand = new SupplierBrand();
+        brand.setId(id);
+        brand.setSupplierId(supplierId);
+        brand.setBrandName(brandName);
+        return brand;
+    }
+
+    private static SupplierBrandSpec spec(Long brandId, String category, String material, int spec, String length) {
+        SupplierBrandSpec row = new SupplierBrandSpec();
+        row.setSupplierBrandId(brandId);
+        row.setCategory(category);
+        row.setMaterial(material);
+        row.setSpec(spec);
+        row.setLength(length);
+        return row;
     }
 }

@@ -59,8 +59,8 @@ class SupplierBasePriceRuleControllerTest {
 
     private static final List<String> RESPONSE_FIELDS =
             List.of("supplierId", "brandName", "base", "items", "version");
-    private static final List<String> PRODUCT_KEY_FIELDS = List.of("material", "spec", "length");
-    private static final List<String> ITEM_FIELDS = List.of("material", "spec", "length", "delta");
+    private static final List<String> PRODUCT_KEY_FIELDS = List.of("category", "material", "spec", "length");
+    private static final List<String> ITEM_FIELDS = List.of("category", "material", "spec", "length", "delta");
 
     @Mock
     private SupplierBasePriceRuleService service;

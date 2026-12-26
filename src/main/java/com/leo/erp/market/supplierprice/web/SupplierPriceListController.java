@@ -64,11 +64,12 @@ public class SupplierPriceListController {
      * 已有有效报价的供应商列表：供供应商报价表下拉框优先展示有价格的供应商并渲染图标。
      *
      * <p>单次聚合查询替代前端逐品牌拉全量网格（避免 N+1）；仅包含未软删价格表中存在
-     * 非空单价条目且处于启用正常态的供应商。</p>
+     * 正单价且非无货（{@code price > 0 AND price_status <> 'OUT_OF_STOCK'}）条目
+     * 且处于启用正常态的供应商。</p>
      */
     @Operation(
             summary = "查询已有报价的供应商列表",
-            description = "返回存在至少一条非空单价条目的启用正常供应商 ID（雪花 ID 字符串）及有效报价条目数，"
+            description = "返回存在至少一条有效报价（单价大于 0 且非无货）的启用正常供应商 ID（雪花 ID 字符串）及有效报价条目数，"
                     + "不分页。需 SUPPLIER_PRICE_LISTS_READ 权限。")
     @GetMapping("/quoted-suppliers")
     @RequirePermission(PermissionCodes.SUPPLIER_PRICE_LISTS_READ)
@@ -77,12 +78,15 @@ public class SupplierPriceListController {
     }
 
     /**
-     * 批量最低价：按 (品牌, 商品) 各取最低的一家。
+     * 批量最低价：按 (品牌, 商品) 各取最低价及全部并列供应商。
      *
      * <p>报单比价一次要填满整张表（品牌列 × 商品行），逐格请求会变成几百次 —— 这是为那次填充
      * 提供的批量读。{@code brandName} 省略表示全部品牌。</p>
      */
-    @Operation(summary = "批量查询各品牌最低报价", description = "按（品牌, 商品）各取最低一家供应商报价，供报单比价整表填充；省略 brandName 表示全部品牌，不分页。需 SUPPLIER_PRICE_LISTS_READ 权限。")
+    @Operation(
+            summary = "批量查询各品牌最低报价",
+            description = "按（品牌, 商品）各取最低有效报价（排除 <=0、无货、超期及僵尸报价）并返回全部并列供应商列表，"
+                    + "供报单比价整表填充；省略 brandName 表示全部品牌，不分页。需 SUPPLIER_PRICE_LISTS_READ 权限。")
     @GetMapping("/lowest-quotes")
     @RequirePermission(PermissionCodes.SUPPLIER_PRICE_LISTS_READ)
     public List<SupplierPriceService.BrandQuote> lowestQuotes(

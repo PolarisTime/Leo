@@ -19,9 +19,10 @@ import java.util.List;
  */
 public interface SupplierBasePriceRuleRepository extends JpaRepository<SupplierBasePriceRule, Long> {
 
-    /** 某供应商某品牌当前生效的全部规则行(未删除), 按规格稳定排序。 */
-    List<SupplierBasePriceRule> findBySupplierIdAndBrandNameAndDeletedFlagFalseOrderByMaterialAscSpecAscLengthAsc(
-            Long supplierId, String brandName);
+    /** 某供应商某品牌当前生效的全部规则行(未删除), 按类别/材质/规格/定尺稳定排序。 */
+    List<SupplierBasePriceRule>
+            findBySupplierIdAndBrandNameAndDeletedFlagFalseOrderByCategoryAscMaterialAscSpecAscLengthAsc(
+                    Long supplierId, String brandName);
 
     /** 该业务键下全部行(含软删留痕行)的最大版本号; 从未写过返回 {@code null}。 */
     @Query("""

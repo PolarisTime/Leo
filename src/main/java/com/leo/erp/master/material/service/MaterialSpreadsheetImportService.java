@@ -1,8 +1,9 @@
 package com.leo.erp.master.material.service;
 
-import com.leo.erp.master.material.domain.MaterialTypes;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
+import com.leo.erp.common.support.ProductLengthNormalizer;
+import com.leo.erp.master.material.domain.MaterialTypes;
 import com.leo.erp.master.material.domain.MaterialSnapshot;
 import com.leo.erp.master.material.domain.entity.Material;
 import com.leo.erp.master.material.web.dto.MaterialImportDTO;
@@ -160,7 +161,8 @@ public class MaterialSpreadsheetImportService {
                     expense ? "" : row.brand(),
                     row.material(),
                     expense ? "" : row.spec(),
-                    expense ? "" : row.length()
+                    expense ? "" : ProductLengthNormalizer.normalizeMaterialLength(
+                            row.category(), row.length())
             ));
             if (row.materialCode() != null && !row.materialCode().isBlank()) {
                 materialCodes.add(row.materialCode());
@@ -186,7 +188,8 @@ public class MaterialSpreadsheetImportService {
                 row.material(),
                 expense ? MaterialTypes.EXPENSE_CATEGORY : row.category(),
                 expense ? "" : row.spec(),
-                expense ? "" : row.length(),
+                expense ? "" : ProductLengthNormalizer.normalizeMaterialLength(
+                        row.category(), row.length()),
                 row.unit(),
                 row.quantityUnit(),
                 expense ? java.math.BigDecimal.ZERO : parseBigDecimalOrZero(row.pieceWeightTon(), rowNumber, "件重(吨)"),

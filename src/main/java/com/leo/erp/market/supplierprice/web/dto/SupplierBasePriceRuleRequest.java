@@ -46,8 +46,11 @@ public record SupplierBasePriceRuleRequest(
         @Size(max = 2000, message = "一次最多提交 2000 个规则项")
         List<@Valid Item> items) {
 
-    /** 规格定位键(材质 + 直径 + 定尺)。 */
+    /** 规格定位键(类别 + 材质 + 直径 + 定尺; 类别缺省为空串以兼容旧客户端)。 */
     public record ProductKey(
+            @Size(max = 16, message = "类别名称过长")
+            String category,
+
             @NotBlank(message = "材质不能为空")
             @Size(max = 16, message = "材质名称过长")
             String material,
@@ -56,13 +59,20 @@ public record SupplierBasePriceRuleRequest(
             @Min(value = 1, message = "规格必须大于 0")
             Integer spec,
 
-            @NotNull(message = "定尺不能为空")
             @Size(max = 16, message = "定尺名称过长")
             String length) {
+
+        /** 兼容未携带类别的旧调用方。 */
+        public ProductKey(String material, Integer spec, String length) {
+            this("", material, spec, length);
+        }
     }
 
-    /** 一条规则项; delta 是相对基价的加减, 允许负数。 */
+    /** 一条规则项; delta 是相对基价的加减, 允许负数与 0。 */
     public record Item(
+            @Size(max = 16, message = "类别名称过长")
+            String category,
+
             @NotBlank(message = "材质不能为空")
             @Size(max = 16, message = "材质名称过长")
             String material,
@@ -71,7 +81,6 @@ public record SupplierBasePriceRuleRequest(
             @Min(value = 1, message = "规格必须大于 0")
             Integer spec,
 
-            @NotNull(message = "定尺不能为空")
             @Size(max = 16, message = "定尺名称过长")
             String length,
 
@@ -80,5 +89,10 @@ public record SupplierBasePriceRuleRequest(
             @DecimalMax(value = "100000", message = "加价绝对值不能超过 100000")
             @Digits(integer = 6, fraction = 2, message = "加价最多两位小数")
             BigDecimal delta) {
+
+        /** 兼容未携带类别的旧调用方。 */
+        public Item(String material, Integer spec, String length, BigDecimal delta) {
+            this("", material, spec, length, delta);
+        }
     }
 }

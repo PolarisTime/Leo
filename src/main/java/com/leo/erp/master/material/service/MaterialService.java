@@ -10,6 +10,7 @@ import com.leo.erp.common.service.CrudOperationLogger;
 import com.leo.erp.common.service.CrudStatusGuard;
 import com.leo.erp.common.support.SnowflakeIdGenerator;
 import com.leo.erp.common.support.DocumentStatus;
+import com.leo.erp.common.support.ProductLengthNormalizer;
 import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.common.support.StatusTransition;
 import com.leo.erp.common.support.TradeItemCalculator;
@@ -239,9 +240,10 @@ public class MaterialService {
         entity.setMaterialType(MaterialRequest.TYPE_PHYSICAL);
         entity.setBrand(requireText(request.brand(), "品牌不能为空"));
         entity.setMaterial(requireText(request.material(), "名称不能为空"));
-        entity.setCategory(materialCategoryGuard.requireActive(request.category()));
+        String category = materialCategoryGuard.requireActive(request.category());
+        entity.setCategory(category);
         entity.setSpec(requireText(request.spec(), "规格不能为空"));
-        entity.setLength(trimToNull(request.length()));
+        entity.setLength(ProductLengthNormalizer.normalizeMaterialLength(category, request.length()));
         entity.setUnit(requireText(request.unit(), "单位不能为空"));
         entity.setQuantityUnit(TradeItemCalculator.normalizeQuantityUnit(trimToNull(request.quantityUnit())));
         entity.setPieceWeightTon(requireWeight(request.pieceWeightTon()));
@@ -319,6 +321,9 @@ public class MaterialService {
     }
 
     private MaterialIdentityService.Identity identity(MaterialRequest request) {
-        return identityService.identity(request.brand(), request.material(), request.spec(), request.length());
+        String length = request.isExpense()
+                ? request.length()
+                : ProductLengthNormalizer.normalizeMaterialLength(request.category(), request.length());
+        return identityService.identity(request.brand(), request.material(), request.spec(), length);
     }
 }

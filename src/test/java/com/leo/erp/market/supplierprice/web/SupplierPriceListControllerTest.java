@@ -84,6 +84,46 @@ class SupplierPriceListControllerTest {
     }
 
     @Test
+    void lowestQuotes_serializesSnowflakeIdsAsStringsAndIncludesTiedSuppliersAndStatus() throws Exception {
+        long listId1 = 1900000000000000201L;
+        long listId2 = 1900000000000000202L;
+        long supplierId2 = 1900000000000000124L;
+        java.time.LocalDateTime t1 = java.time.LocalDateTime.of(2026, 12, 25, 15, 30, 0);
+        java.time.LocalDateTime t2 = java.time.LocalDateTime.of(2026, 12, 25, 14, 0, 0);
+        when(service.lowestQuotes("中天")).thenReturn(List.of(
+                new SupplierPriceService.BrandQuote(
+                        "中天", "盘螺", "HRB400E", 8, "-",
+                        new java.math.BigDecimal("3380.00"), listId1, SNOWFLAKE_SUPPLIER_ID,
+                        "物产中大", "物产", t1, "BUNDLED", "需搭配",
+                        List.of(
+                                new SupplierPriceService.TiedSupplier(
+                                        SNOWFLAKE_SUPPLIER_ID, "物产中大", "物产", listId1,
+                                        t1, "BUNDLED", "需搭配"),
+                                new SupplierPriceService.TiedSupplier(
+                                        supplierId2, "浙江钧叶", null, listId2,
+                                        t2, "NORMAL", null)))));
+
+        mockMvc.perform(get("/v2.0/supplier-price-lists/lowest-quotes").param("brandName", "中天"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].priceListId").isString())
+                .andExpect(jsonPath("$[0].priceListId").value(String.valueOf(listId1)))
+                .andExpect(jsonPath("$[0].supplierId").isString())
+                .andExpect(jsonPath("$[0].supplierId").value(String.valueOf(SNOWFLAKE_SUPPLIER_ID)))
+                .andExpect(jsonPath("$[0].priceStatus").value("BUNDLED"))
+                .andExpect(jsonPath("$[0].remark").value("需搭配"))
+                .andExpect(jsonPath("$[0].tiedSuppliers.length()").value(2))
+                .andExpect(jsonPath("$[0].tiedSuppliers[0].supplierId").isString())
+                .andExpect(jsonPath("$[0].tiedSuppliers[0].supplierId").value(String.valueOf(SNOWFLAKE_SUPPLIER_ID)))
+                .andExpect(jsonPath("$[0].tiedSuppliers[0].shortName").value("物产"))
+                .andExpect(jsonPath("$[0].tiedSuppliers[0].priceListId").isString())
+                .andExpect(jsonPath("$[0].tiedSuppliers[0].priceStatus").value("BUNDLED"))
+                .andExpect(jsonPath("$[0].tiedSuppliers[1].supplierId").isString())
+                .andExpect(jsonPath("$[0].tiedSuppliers[1].supplierId").value(String.valueOf(supplierId2)))
+                .andExpect(jsonPath("$[0].tiedSuppliers[1].shortName").doesNotExist())
+                .andExpect(jsonPath("$[0].tiedSuppliers[1].priceStatus").value("NORMAL"));
+    }
+
+    @Test
     void contract_keepsReadPermissionAndOpenApiOperation() throws Exception {
         Method method = SupplierPriceListController.class.getDeclaredMethod("quotedSuppliers");
         assertThat(method.getAnnotation(GetMapping.class).value())

@@ -4,6 +4,7 @@ import com.leo.erp.common.service.CrudStatusGuard;
 import com.leo.erp.common.support.ValidationMessages;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
+import com.leo.erp.common.support.ProductLengthNormalizer;
 import com.leo.erp.common.support.SnowflakeIdGenerator;
 import com.leo.erp.common.support.StatusConstants;
 import com.leo.erp.common.support.TradeItemCalculator;
@@ -286,7 +287,9 @@ class MaterialImportProcessor {
         material.setMaterial(data.material());
         material.setCategory(resolvedCategory);
         material.setSpec(data.spec());
-        material.setLength(data.length());
+        material.setLength(data.isExpense()
+                ? data.length()
+                : ProductLengthNormalizer.normalizeMaterialLength(resolvedCategory, data.length()));
         material.setUnit(data.unit());
         material.setQuantityUnit(TradeItemCalculator.normalizeQuantityUnit(data.quantityUnit()));
         material.setPieceWeightTon(data.pieceWeightTon());

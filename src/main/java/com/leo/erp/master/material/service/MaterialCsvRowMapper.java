@@ -1,5 +1,6 @@
 package com.leo.erp.master.material.service;
 
+import com.leo.erp.common.support.ProductLengthNormalizer;
 import com.leo.erp.master.material.domain.MaterialTypes;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
@@ -26,7 +27,8 @@ class MaterialCsvRowMapper {
                 requiredValue(row, headerIndexes, "material", "名称", rowNumber),
                 category,
                 expense ? "" : requiredValue(row, headerIndexes, "spec", "规格", rowNumber),
-                expense ? "" : optionalValue(row, headerIndexes, "length"),
+                expense ? "" : ProductLengthNormalizer.normalizeMaterialLength(
+                        category, optionalValue(row, headerIndexes, "length")),
                 requiredValue(row, headerIndexes, "unit", "单位", rowNumber),
                 optionalValue(row, headerIndexes, "quantityUnit"),
                 expense ? BigDecimal.ZERO : parseBigDecimal(
@@ -58,11 +60,16 @@ class MaterialCsvRowMapper {
     MaterialIdentityService.Identity toIdentity(List<String> row,
                                                 Map<String, Integer> headerIndexes,
                                                 int rowNumber) {
+        String materialType = resolveMaterialType(row, headerIndexes);
+        boolean expense = MaterialImportData.TYPE_EXPENSE.equals(materialType);
+        String category = optionalValue(row, headerIndexes, "category");
+        String length = expense ? "" : ProductLengthNormalizer.normalizeMaterialLength(
+                category, optionalValue(row, headerIndexes, "length"));
         return new MaterialIdentityService.Identity(
                 requiredValue(row, headerIndexes, "brand", "品牌", rowNumber),
                 requiredValue(row, headerIndexes, "material", "材质", rowNumber),
                 requiredValue(row, headerIndexes, "spec", "规格", rowNumber),
-                optionalValue(row, headerIndexes, "length")
+                length
         );
     }
 

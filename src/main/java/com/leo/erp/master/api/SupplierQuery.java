@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 public interface SupplierQuery {
 
@@ -36,11 +37,44 @@ public interface SupplierQuery {
         return result.isEmpty() ? Map.of() : result;
     }
 
+    /**
+     * 按供应商 id 批量查询当前经营品牌与品牌规格白名单（用于最低价查询过滤僵尸报价，避免 N+1）。
+     *
+     * <p>返回 Map 为每个输入 id 映射一条 {@link SupplierQuoteScope}：
+     * {@code activeBrands} 为该供应商当前未删除的经营品牌集合；{@code brandSpecWhitelists}
+     * 仅包含配置了规格白名单的品牌（缺键或空集表示该品牌未配置白名单，回落商品资料全量规格）。</p>
+     */
+    default Map<Long, SupplierQuoteScope> findQuoteScopesByIds(Collection<Long> ids) {
+        return Map.of();
+    }
+
     Optional<SupplierSnapshot> findActiveByCode(String supplierCode);
 
     Optional<SupplierSnapshot> findFirstActiveByNameOrderByCode(String supplierName);
 
     List<SupplierSnapshot> findActiveByNameOrderByCode(String supplierName);
+
+    /** 供应商品牌规格白名单键（品类与盘螺定尺已归一）。 */
+    record BrandSpecKey(String category, String material, Integer spec, String length) {
+    }
+
+    /** 供应商报价准入范围：经营品牌集合 + 按品牌划分的规格白名单（未配置白名单的品牌不在 map 中）。 */
+    record SupplierQuoteScope(
+            Set<String> activeBrands,
+            Map<String, Set<BrandSpecKey>> brandSpecWhitelists) {
+
+        public SupplierQuoteScope {
+            activeBrands = activeBrands == null ? Set.of() : Set.copyOf(activeBrands);
+            if (brandSpecWhitelists == null || brandSpecWhitelists.isEmpty()) {
+                brandSpecWhitelists = Map.of();
+            } else {
+                Map<String, Set<BrandSpecKey>> copy = new LinkedHashMap<>();
+                brandSpecWhitelists.forEach((brand, specs) ->
+                        copy.put(brand, specs == null ? Set.of() : Set.copyOf(specs)));
+                brandSpecWhitelists = Map.copyOf(copy);
+            }
+        }
+    }
 
     record SupplierSnapshot(Long id, String code, String name, String shortName) {
 

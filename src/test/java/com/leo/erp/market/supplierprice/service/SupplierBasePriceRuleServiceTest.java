@@ -57,13 +57,14 @@ class SupplierBasePriceRuleServiceTest {
     void setUp() {
         when(idGenerator.nextId()).thenAnswer(invocation -> idSequence.getAndIncrement());
         when(repository
-                .findBySupplierIdAndBrandNameAndDeletedFlagFalseOrderByMaterialAscSpecAscLengthAsc(
+                .findBySupplierIdAndBrandNameAndDeletedFlagFalseOrderByCategoryAscMaterialAscSpecAscLengthAsc(
                         anyLong(), anyString()))
                 .thenAnswer(invocation -> rows.stream()
                         .filter(rule -> !rule.isDeletedFlag())
                         .filter(rule -> Objects.equals(rule.getSupplierId(), invocation.getArgument(0)))
                         .filter(rule -> Objects.equals(rule.getBrandName(), invocation.getArgument(1)))
-                        .sorted(Comparator.comparing(SupplierBasePriceRule::getMaterial)
+                        .sorted(Comparator.comparing(SupplierBasePriceRule::getCategory)
+                                .thenComparing(SupplierBasePriceRule::getMaterial)
                                 .thenComparing(SupplierBasePriceRule::getSpec)
                                 .thenComparing(SupplierBasePriceRule::getLength))
                         .toList());
@@ -299,6 +300,39 @@ class SupplierBasePriceRuleServiceTest {
                 .satisfies(exception -> assertThat(((BusinessException) exception).getErrorCode())
                         .isEqualTo(ErrorCode.NOT_FOUND));
         assertThat(rows).isEmpty();
+    }
+
+    @Test
+    /** 跨品类同 (material, spec, length) 不得碰撞 422；非基价项支持 delta = 0；盘螺空定尺归一 "-"。 */
+    void save_allowsSameSpecAcrossCategoriesZeroDeltaAndNormalizesCoilLength() {
+        SupplierBasePriceRuleRequest request = request(
+                new SupplierBasePriceRuleRequest.ProductKey("直条", "HRB400E", 18, "9米"),
+                new SupplierBasePriceRuleRequest.Item("直条", "HRB400E", 18, "9米", new BigDecimal("0.00")),
+                new SupplierBasePriceRuleRequest.Item("直条", "HRB400E", 20, "9米", new BigDecimal("0.00")),
+                new SupplierBasePriceRuleRequest.Item("圆钢", "HRB400E", 18, "9米", new BigDecimal("50.00")),
+                new SupplierBasePriceRuleRequest.Item("盘螺", "HRB400E", 8, "", new BigDecimal("160.00")));
+
+        SupplierBasePriceRuleResponse saved = service.save(request, 0L);
+
+        assertThat(saved.version()).isEqualTo(1L);
+        assertThat(saved.base())
+                .isEqualTo(new SupplierBasePriceRuleResponse.ProductKey("直条", "HRB400E", 18, "9米"));
+        assertThat(saved.items()).hasSize(4);
+        assertThat(saved.items())
+                .filteredOn(i -> "直条".equals(i.category()) && i.spec() == 20)
+                .singleElement()
+                .extracting(SupplierBasePriceRuleResponse.Item::delta)
+                .isEqualTo(new BigDecimal("0.00"));
+        assertThat(saved.items())
+                .filteredOn(i -> "圆钢".equals(i.category()) && i.spec() == 18)
+                .singleElement()
+                .extracting(SupplierBasePriceRuleResponse.Item::delta)
+                .isEqualTo(new BigDecimal("50.00"));
+        assertThat(saved.items())
+                .filteredOn(i -> "盘螺".equals(i.category()))
+                .singleElement()
+                .extracting(SupplierBasePriceRuleResponse.Item::length)
+                .isEqualTo("-");
     }
 
     private static SupplierBasePriceRuleRequest request(SupplierBasePriceRuleRequest.ProductKey base,

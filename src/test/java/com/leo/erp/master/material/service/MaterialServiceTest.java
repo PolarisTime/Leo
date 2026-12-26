@@ -557,4 +557,19 @@ class MaterialServiceTest {
                 .hasMessage("商品不存在");
         verify(materialRepository, never()).save(any());
     }
+
+    @Test
+    void create_coilCategoryWithBlankLength_normalizesToDash() {
+        Material[] savedHolder = new Material[1];
+        stubCreatedMaterial(savedHolder);
+        when(materialMapper.toResponse(any(Material.class)))
+                .thenAnswer(invocation -> statusMapper().toResponse(invocation.getArgument(0)));
+        MaterialRequest request = new MaterialRequest("111", "中天", "HRB400E", "盘螺", "8", "  ",
+                "吨", "件", BigDecimal.ONE, 0, BigDecimal.ZERO, null, null, null);
+
+        MaterialResponse response = service().create(request);
+
+        assertThat(savedHolder[0].getLength()).isEqualTo("-");
+        assertThat(response.length()).isEqualTo("-");
+    }
 }

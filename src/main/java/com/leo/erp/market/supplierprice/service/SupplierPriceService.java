@@ -4,27 +4,34 @@ import com.leo.erp.common.collab.CollabActiveGuard;
 import com.leo.erp.common.collab.CollabStructureNotifier;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
+import com.leo.erp.common.support.ProductLengthNormalizer;
 import com.leo.erp.common.support.SnowflakeIdGenerator;
 import com.leo.erp.common.support.StatusConstants;
+import com.leo.erp.market.supplierprice.SupplierPriceProperties;
 import com.leo.erp.market.supplierprice.domain.entity.SupplierPriceItem;
 import com.leo.erp.market.supplierprice.domain.entity.SupplierPriceList;
 import com.leo.erp.market.supplierprice.repository.SupplierPriceListRepository;
 import com.leo.erp.market.supplierprice.web.dto.QuotedSupplierResponse;
 import com.leo.erp.market.supplierprice.web.dto.SupplierPriceGridResponse;
 import com.leo.erp.market.supplierprice.web.dto.SupplierPriceListRequests;
+import com.leo.erp.master.api.MaterialQuery;
 import com.leo.erp.master.api.SupplierQuery;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -45,25 +52,37 @@ public class SupplierPriceService {
 
     /** 报价状态枚举（与库里的 CHECK 约束一致）。 */
     public static final String STATUS_NORMAL = "NORMAL";
-    private static final String STATUS_OUT_OF_STOCK = "OUT_OF_STOCK";
+    public static final String STATUS_OUT_OF_STOCK = "OUT_OF_STOCK";
     private static final List<String> VALID_STATUSES = List.of(
             STATUS_NORMAL, "PENDING", "BUNDLED", "NEGOTIABLE", STATUS_OUT_OF_STOCK);
 
     private static final String COLLAB_ROOM_PREFIX = "supplier-price-list:";
+    private static final String KEY_SEPARATOR = "\u0000";
 
     private final SupplierPriceListRepository repository;
     /** 供应商只读端口：跨模块只依赖 master.api，不碰 master 的 entity/repository 内部。 */
     private final SupplierQuery supplierQuery;
+    /** 商品只读端口：用于过滤已禁用/已删除商品的僵尸报价。 */
+    private final MaterialQuery materialQuery;
     private final SnowflakeIdGenerator snowflakeIdGenerator;
+    private final SupplierPriceProperties properties;
+    private final Clock clock;
     private CollabActiveGuard collabActiveGuard;
     private CollabStructureNotifier collabStructureNotifier;
 
+    @Autowired
     public SupplierPriceService(SupplierPriceListRepository repository,
                                 SupplierQuery supplierQuery,
-                                SnowflakeIdGenerator snowflakeIdGenerator) {
+                                MaterialQuery materialQuery,
+                                SnowflakeIdGenerator snowflakeIdGenerator,
+                                SupplierPriceProperties properties,
+                                Clock clock) {
         this.repository = repository;
         this.supplierQuery = supplierQuery;
+        this.materialQuery = materialQuery;
         this.snowflakeIdGenerator = snowflakeIdGenerator;
+        this.properties = properties == null ? new SupplierPriceProperties() : properties;
+        this.clock = clock == null ? Clock.systemDefaultZone() : clock;
     }
 
     @Autowired(required = false)
@@ -79,7 +98,7 @@ public class SupplierPriceService {
     /**
      * 某品牌的整张价格表（列 + 行）。
      *
-     * <p>行只包含**至少有一家报价**的商品：界面要「规格列满」时应由前端叠加商品资料全量规格，
+     * <p>行只包含**至少有一家报价或无货标记**的商品：界面要「规格列满」时应由前端叠加商品资料全量规格，
      * 后端不重复维护一份规格主数据（那会变成同一口径的第二个实现）。</p>
      */
     @Transactional(readOnly = true)
@@ -93,10 +112,10 @@ public class SupplierPriceService {
     }
 
     /**
-     * 查询当前已有有效报价（至少一条非空单价条目）的启用正常供应商列表。
+     * 查询当前已有有效报价（至少一条 {@code price > 0} 且非 {@code OUT_OF_STOCK} 条目）的启用正常供应商列表。
      *
-     * <p>与 {@link #lowestQuotes} 保持同一供应商状态口径：经由 {@link SupplierQuery#findActiveNormalByIds}
-     * 过滤已停用/已删除供应商；单价为 {@code 0} 属真实价格，按 {@code price IS NOT NULL} 计入。</p>
+     * <p>与 {@link #lowestQuotes} 保持同一供应商状态口径：SQL 与 {@link SupplierQuery#findActiveNormalByIds}
+     * 双重过滤已停用/已删除供应商，且排除 {@code price <= 0} 与无货条目。</p>
      */
     @Transactional(readOnly = true)
     public List<QuotedSupplierResponse> quotedSuppliers() {
@@ -153,14 +172,15 @@ public class SupplierPriceService {
                             "该供应商在此品牌下已有价格表，请直接编辑");
                 });
 
-        LocalDate quotedOn = request.quotedOn() == null ? LocalDate.now() : request.quotedOn();
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDate quotedOn = request.quotedOn() == null ? now.toLocalDate() : request.quotedOn();
         SupplierPriceList list = new SupplierPriceList();
         list.setId(snowflakeIdGenerator.nextId());
         list.setSupplierId(supplier.id());
         list.setSupplierName(supplier.name());
         list.setBrandName(request.brandName());
         // 兼容列（语义作废，仅满足 NOT NULL）
-        list.setReleasedAt(LocalDateTime.now());
+        list.setReleasedAt(now);
         list.setEffectiveFrom(quotedOn);
         // status 是兼容列(NOT NULL, 新行恒为 ACTIVE): 实体字段默认值已给出, 这里不再直写 setStatus,
         // 避免绕过状态写入白名单(该列不承载状态流转, 见 SupplierPriceList 类注释)。
@@ -188,8 +208,13 @@ public class SupplierPriceService {
      * <p>为什么整组替换而不是逐格 PATCH：界面一次提交的就是这一列当前的完整内容，
      * 逐格对比会引入「哪一格被删了」的推断；整组替换语义确定，且天然幂等。</p>
      *
-     * <p>{@code price} 为 {@code null} 的条目一律丢弃（不报价不落条目），避免留下 price=null
-     * 的幽灵行；清空格子因此能真正落库。</p>
+     * <p>三态语义：{@code price == null} 仅在 {@code priceStatus == OUT_OF_STOCK}（空格显式标无货）
+     * 时允许落库；其余状态传 {@code price == null} 拒绝（422）；未出现在 {@code items} 里的旧条目
+     * 视为空格并由 orphanRemoval 删除。</p>
+     *
+     * <p>仅当条目新增或 {@code price}/{@code priceStatus}/{@code remark} 实际变更时才更新
+     * {@code item.updatedAt}；单纯因为前后增删行引起的 {@code sortOrder} 位移不得刷新
+     * {@code item.updatedAt}，避免污染现货价修改时间与 1 天过期判定。</p>
      */
     @Transactional
     public SupplierPriceGridResponse.Column saveItems(Long listId,
@@ -203,26 +228,37 @@ public class SupplierPriceService {
                     "该价格表已被他人修改，请刷新后重试");
         }
         /*
-         * 按自然键就地更新，而不是「清空后重新插入」。
-         *
-         * <p>清空集合再插入新实体时，Hibernate 的 flush 顺序是 insert 先于 orphanRemoval 的 delete，
-         * 而 uk_supplier_price_item_key(list_id, category, material, spec, length) 是唯一索引：
-         * 第二次保存同一规格就会在 INSERT 上撞唯一键，被全局异常处理映射成 409
-         * （真机复现：第一次保存 200，第二次起稳定 409「数据已存在或与现有记录冲突」）。</p>
-         *
-         * <p>就地更新后：key 相同的条目改价不产生 INSERT；只有真正新增/删除的条目才有写动作，
-         * 旧条目的 id 也保持不变（审计与外部引用更稳）。</p>
+         * 按规范化自然键就地更新（盘螺空定尺与 "-" 归一为同一键），避免 Hibernate flush 先 INSERT
+         * 再 DELETE 撞 uk_supplier_price_item_key(list_id, category, material, spec, length)。
          */
         Map<String, SupplierPriceItem> byKey = new LinkedHashMap<>();
-        for (SupplierPriceItem item : list.getItems()) {
-            byKey.put(itemKey(item.getCategory(), item.getMaterial(), item.getSpec(), item.getLength()), item);
+        List<SupplierPriceItem> duplicatesToRemove = new ArrayList<>();
+        for (SupplierPriceItem existing : list.getItems()) {
+            String key = itemKey(existing.getCategory(), existing.getMaterial(),
+                    existing.getSpec(), existing.getLength());
+            SupplierPriceItem prev = byKey.putIfAbsent(key, existing);
+            if (prev != null) {
+                if (ProductLengthNormalizer.NO_LENGTH.equals(existing.getLength())
+                        && !ProductLengthNormalizer.NO_LENGTH.equals(prev.getLength())) {
+                    duplicatesToRemove.add(prev);
+                    byKey.put(key, existing);
+                } else {
+                    duplicatesToRemove.add(existing);
+                }
+            }
         }
+        LocalDateTime now = LocalDateTime.now(clock);
         int sortOrder = 0;
         for (SupplierPriceListRequests.Item input : request.items()) {
-            if (input.price() == null) {
-                continue;
+            String normalizedStatus = normalizeStatus(input.priceStatus());
+            if (input.price() == null && !STATUS_OUT_OF_STOCK.equals(normalizedStatus)) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "未填写单价时仅允许标记为无货(OUT_OF_STOCK)");
             }
-            String key = itemKey(input.category(), input.material(), input.spec(), input.length());
+            String normalizedLength = ProductLengthNormalizer.normalizeForCategory(
+                    input.category(), input.length());
+            String normalizedRemark = normalizeRemark(input.remark());
+            String key = itemKey(input.category(), input.material(), input.spec(), normalizedLength);
             SupplierPriceItem item = byKey.remove(key);
             if (item == null) {
                 item = new SupplierPriceItem();
@@ -231,43 +267,74 @@ public class SupplierPriceService {
                 item.setCategory(input.category());
                 item.setMaterial(input.material());
                 item.setSpec(input.spec());
+                item.setLength(normalizedLength);
+                item.setPrice(input.price());
+                item.setPriceStatus(normalizedStatus);
+                item.setRemark(normalizedRemark);
+                item.setSortOrder(sortOrder++);
+                item.setUpdatedAt(now);
                 list.getItems().add(item);
+                continue;
             }
-            item.setLength(input.length() == null ? "" : input.length());
-            item.setPrice(input.price());
-            item.setPriceStatus(normalizeStatus(input.priceStatus()));
-            item.setRemark(input.remark());
-            item.setSortOrder(sortOrder++);
+            boolean contentChanged = priceChanged(item.getPrice(), input.price())
+                    || !Objects.equals(item.getPriceStatus(), normalizedStatus)
+                    || !Objects.equals(normalizeRemark(item.getRemark()), normalizedRemark);
+            if (!Objects.equals(item.getLength(), normalizedLength)) {
+                item.setLength(normalizedLength);
+            }
+            if (contentChanged) {
+                item.setPrice(input.price());
+                item.setPriceStatus(normalizedStatus);
+                item.setRemark(normalizedRemark);
+                item.setUpdatedAt(now);
+            }
+            int nextSortOrder = sortOrder++;
+            if (!Objects.equals(item.getSortOrder(), nextSortOrder)) {
+                item.setSortOrder(nextSortOrder);
+            }
         }
-        // 本次未出现的旧条目 = 用户清空的格子，交给 orphanRemoval 删除
+        // 本次未出现的旧条目（及历史重复的空定尺盘螺条目）交给 orphanRemoval 删除
+        if (!duplicatesToRemove.isEmpty()) {
+            list.getItems().removeAll(duplicatesToRemove);
+        }
         list.getItems().removeAll(byKey.values());
         /*
          * 只改子条目不会把父实体标脏，@Version 也就不会自增（真机复现：改价保存成功但
          * version 一直是 0，前端的乐观锁形同虚设）。这里显式刷新「价格表更新时间」，
          * 既符合业务语义（这一列的价格确实刚变过），也让父实体变脏、版本号随 flush 自增。
          */
-        list.setUpdatedAt(LocalDateTime.now());
+        list.setUpdatedAt(now);
         /*
          * 必须 flush 后再读版本号：JPA 的 @Version 在 flush 时才自增，若这里只 save()
          * 就 return，响应里的 version 还是保存前的旧值；前端拿旧版本再存一次必 409。
-         * 手改 version 会与 JPA 自增叠加导致跳号，所以用 saveAndFlush 让 toColumn 读到新版本。
          */
         repository.saveAndFlush(list);
         return toColumn(list);
     }
 
-    /** 条目的自然键：与唯一索引 `uk_supplier_price_item_key(list_id, category, material, spec, length)` 列一致。 */
+    /** 条目的自然键：与唯一索引 `uk_supplier_price_item_key` 对齐，且盘螺空定尺归一为 `"-"`。 */
     private static String itemKey(String category, String material, Integer spec, String length) {
-        return category + "\u0000" + material + "\u0000" + spec + "\u0000" + (length == null ? "" : length);
+        String normalizedLength = ProductLengthNormalizer.normalizeForCategory(category, length);
+        return category + KEY_SEPARATOR + material + KEY_SEPARATOR + spec + KEY_SEPARATOR + normalizedLength;
+    }
+
+    /** 备注统一口径：空串与 null 等价（与 collab-server 写 NULL 对齐），非空文本原样保留。 */
+    private static String normalizeRemark(String remark) {
+        return remark == null || remark.isEmpty() ? null : remark;
+    }
+
+    private static boolean priceChanged(BigDecimal previous, BigDecimal current) {
+        if (previous == null || current == null) {
+            return previous != current;
+        }
+        return previous.compareTo(current) != 0;
     }
 
     /**
-     * 现货价取价：某品牌某商品的**最低报价**（排除无货与未报价）。
+     * 现货价取价：某品牌某商品的**最低有效报价**（排除无货、{@code <= 0}、超期与僵尸报价）。
      *
-     * <p>业务确认：默认取最低价，界面上还可以用下拉改选其它供应商。因此这里返回最低价这一条，
-     * 供报单比价带出「价格 + 供应商 + 来源价格表」。</p>
-     *
-     * <p>同价时按供应商名排序取第一个，保证结果稳定（不随查询顺序漂移）。</p>
+     * <p>同价时按有效更新时间倒序（最新优先）、再按供应商名与供应商 ID 升序决定主供应商，
+     * 并在 {@code tiedSuppliers} 返回全部并列最低价供应商。</p>
      */
     @Transactional(readOnly = true)
     public Optional<LowestQuote> findLowestQuote(String brandName,
@@ -275,91 +342,232 @@ public class SupplierPriceService {
                                                  String material,
                                                  Integer spec,
                                                  String length) {
-        List<SupplierPriceItem> items =
-                repository.findQuotedItemsByProduct(brandName, category, material, spec, length);
-        Map<Long, SupplierQuery.SupplierSnapshot> activeNormalSuppliers = activeNormalSuppliersOf(items);
-        return pickLowest(filterActiveNormalSuppliers(items, activeNormalSuppliers));
+        List<SupplierPriceItem> items = repository.findQuotedItemsByProduct(
+                brandName,
+                ProductLengthNormalizer.queryCategoriesFor(category),
+                material,
+                spec,
+                ProductLengthNormalizer.queryLengthsFor(category, length));
+        EligibleContext context = filterEligibleItems(items);
+        return pickLowest(context.items(), context.activeNormalSuppliers());
     }
 
     /**
-     * 批量最低价：按 (品牌, 商品) 各取最低的一家，供报单比价一次填满整张表。
+     * 批量最低价：按 (品牌, 商品) 各取最低价及全部并列供应商，供报单比价一次填满整张表。
      *
-     * <p>与 {@link #findLowestQuote} 同一口径（排除已停用/已删供应商、无货与未报价、
-     * 同价按供应商名稳定取第一），只是把 N 次单点查询合成一次分组取最小 —— 两者共用
-     * {@link #filterActiveNormalSuppliers} 与 {@link #pickLowest}，避免单点与批量规则分叉。</p>
+     * <p>与 {@link #findLowestQuote} 共用 {@link #filterEligibleItems} 与 {@link #pickLowest}，
+     * 保证单点与批量规则完全一致且无 N+1 查询。</p>
      *
      * @param brandName 仅取某个品牌；{@code null} 表示全部品牌
      */
     @Transactional(readOnly = true)
     public List<BrandQuote> lowestQuotes(String brandName) {
         List<SupplierPriceItem> items = repository.findQuotedItems(brandName);
-        Map<Long, SupplierQuery.SupplierSnapshot> activeNormalSuppliers = activeNormalSuppliersOf(items);
+        EligibleContext context = filterEligibleItems(items);
         Map<String, List<SupplierPriceItem>> grouped = new LinkedHashMap<>();
-        for (SupplierPriceItem item : filterActiveNormalSuppliers(items, activeNormalSuppliers)) {
-            String key = item.getList().getBrandName() + "\u0000" + item.getCategory() + "\u0000"
-                    + item.getMaterial() + "\u0000" + item.getSpec() + "\u0000" + item.getLength();
+        for (SupplierPriceItem item : context.items()) {
+            String normalizedLength = ProductLengthNormalizer.normalizeForCategory(
+                    item.getCategory(), item.getLength());
+            String key = trimText(item.getList().getBrandName()) + KEY_SEPARATOR
+                    + ProductLengthNormalizer.canonicalCategory(item.getCategory()) + KEY_SEPARATOR
+                    + trimText(item.getMaterial()) + KEY_SEPARATOR
+                    + item.getSpec() + KEY_SEPARATOR
+                    + normalizedLength;
             grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(item);
         }
         List<BrandQuote> quotes = new ArrayList<>();
         for (List<SupplierPriceItem> candidates : grouped.values()) {
-            pickLowest(candidates).ifPresent(lowest -> {
+            pickLowest(candidates, context.activeNormalSuppliers()).ifPresent(lowest -> {
                 SupplierPriceItem sample = candidates.get(0);
                 SupplierQuery.SupplierSnapshot snapshot = lowest.supplierId() == null
                         ? null
-                        : activeNormalSuppliers.get(lowest.supplierId());
-                String shortName = snapshot == null || snapshot.shortName() == null || snapshot.shortName().isBlank()
-                        ? null
-                        : snapshot.shortName();
+                        : context.activeNormalSuppliers().get(lowest.supplierId());
+                String shortName = normalizeShortName(snapshot);
+                String normalizedLength = ProductLengthNormalizer.normalizeForCategory(
+                        sample.getCategory(), sample.getLength());
                 quotes.add(new BrandQuote(
                         sample.getList().getBrandName(),
                         sample.getCategory(),
                         sample.getMaterial(),
                         sample.getSpec(),
-                        sample.getLength(),
+                        normalizedLength,
                         lowest.price(),
                         lowest.priceListId(),
                         lowest.supplierId(),
                         lowest.supplierName(),
                         shortName,
-                        lowest.updatedAt()));
+                        lowest.updatedAt(),
+                        lowest.priceStatus(),
+                        lowest.remark(),
+                        lowest.tiedSuppliers()));
             });
         }
         return quotes;
     }
 
-    /** 一次批量查询所有候选条目的启用正常供应商，避免 N+1，同时作为过滤停用供应商的唯一数据源。 */
-    private Map<Long, SupplierQuery.SupplierSnapshot> activeNormalSuppliersOf(List<SupplierPriceItem> items) {
-        if (items.isEmpty()) {
-            return Map.of();
+    /**
+     * 过滤最低报价的全部有效候选（单点与批量唯一实现，批量查库无 N+1）：
+     * <ol>
+     *   <li>单价严格大于 0 且非 {@code OUT_OF_STOCK}；</li>
+     *   <li>有效更新时间（条目优先，缺省回落表头）在配置有效期（默认 1 天）之内；</li>
+     *   <li>供应商处于启用正常态（{@code md_supplier} 未删且 {@code NORMAL}）；</li>
+     *   <li>供应商当前仍经营该品牌，且未违背该品牌的规格白名单（如已配置）；</li>
+     *   <li>对应 {@code md_material} 处于启用正常态（未停用/未删除）。</li>
+     * </ol>
+     */
+    private EligibleContext filterEligibleItems(List<SupplierPriceItem> items) {
+        if (items == null || items.isEmpty()) {
+            return new EligibleContext(List.of(), Map.of());
         }
+        LocalDateTime cutoff = expiryCutoff();
+        List<SupplierPriceItem> freshPositive = new ArrayList<>(items.size());
         Set<Long> supplierIds = new LinkedHashSet<>();
         for (SupplierPriceItem item : items) {
-            Long supplierId = item.getList().getSupplierId();
-            if (supplierId != null) {
-                supplierIds.add(supplierId);
+            if (!isPositiveAvailableQuote(item) || !isFresh(item, cutoff)) {
+                continue;
             }
+            if (item.getList() == null || item.getList().getSupplierId() == null) {
+                continue;
+            }
+            freshPositive.add(item);
+            supplierIds.add(item.getList().getSupplierId());
         }
-        if (supplierIds.isEmpty()) {
-            return Map.of();
+        if (freshPositive.isEmpty()) {
+            return new EligibleContext(List.of(), Map.of());
         }
-        return supplierQuery.findActiveNormalByIds(supplierIds);
+
+        Map<Long, SupplierQuery.SupplierSnapshot> activeNormalSuppliers =
+                supplierQuery.findActiveNormalByIds(supplierIds);
+        if (activeNormalSuppliers.isEmpty()) {
+            return new EligibleContext(List.of(), Map.of());
+        }
+
+        Map<Long, SupplierQuery.SupplierQuoteScope> quoteScopes =
+                supplierQuery.findQuoteScopesByIds(activeNormalSuppliers.keySet());
+        Set<ActiveMaterialKey> activeMaterialKeys = loadActiveMaterialKeys();
+
+        List<SupplierPriceItem> eligible = new ArrayList<>(freshPositive.size());
+        for (SupplierPriceItem item : freshPositive) {
+            Long supplierId = item.getList().getSupplierId();
+            if (!activeNormalSuppliers.containsKey(supplierId)) {
+                continue;
+            }
+            if (!matchesSupplierScope(item, quoteScopes.get(supplierId))) {
+                continue;
+            }
+            if (!matchesActiveMaterial(item, activeMaterialKeys)) {
+                continue;
+            }
+            eligible.add(item);
+        }
+        return new EligibleContext(eligible, activeNormalSuppliers);
     }
 
-    /** 过滤已停用/已删除供应商的报价条目 —— 单点与批量取最低价共用同一口径。 */
-    private List<SupplierPriceItem> filterActiveNormalSuppliers(
-            List<SupplierPriceItem> items,
-            Map<Long, SupplierQuery.SupplierSnapshot> activeNormalSuppliers) {
-        if (items.isEmpty() || activeNormalSuppliers.isEmpty()) {
-            return List.of();
+    private LocalDateTime expiryCutoff() {
+        int maxAgeDays = properties.getMaxAgeDays();
+        if (maxAgeDays <= 0) {
+            return null;
         }
-        List<SupplierPriceItem> filtered = new ArrayList<>(items.size());
-        for (SupplierPriceItem item : items) {
-            Long supplierId = item.getList().getSupplierId();
-            if (supplierId != null && activeNormalSuppliers.containsKey(supplierId)) {
-                filtered.add(item);
+        return LocalDateTime.now(clock).minus(Duration.ofDays(maxAgeDays));
+    }
+
+    private static boolean isPositiveAvailableQuote(SupplierPriceItem item) {
+        if (item == null || item.getPrice() == null || item.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
+            return false;
+        }
+        return !STATUS_OUT_OF_STOCK.equalsIgnoreCase(item.getPriceStatus());
+    }
+
+    private static LocalDateTime effectiveUpdatedAt(SupplierPriceItem item) {
+        if (item.getUpdatedAt() != null) {
+            return item.getUpdatedAt();
+        }
+        return item.getList() == null ? null : item.getList().getUpdatedAt();
+    }
+
+    private static boolean isFresh(SupplierPriceItem item, LocalDateTime cutoff) {
+        if (cutoff == null) {
+            return true;
+        }
+        LocalDateTime updatedAt = effectiveUpdatedAt(item);
+        return updatedAt != null && !updatedAt.isBefore(cutoff);
+    }
+
+    private static boolean matchesSupplierScope(SupplierPriceItem item, SupplierQuery.SupplierQuoteScope scope) {
+        if (scope == null) {
+            return false;
+        }
+        String brandName = trimText(item.getList().getBrandName());
+        if (!scope.activeBrands().contains(brandName)) {
+            return false;
+        }
+        Set<SupplierQuery.BrandSpecKey> whitelist = scope.brandSpecWhitelists().get(brandName);
+        if (whitelist == null || whitelist.isEmpty()) {
+            return true;
+        }
+        SupplierQuery.BrandSpecKey itemKey = new SupplierQuery.BrandSpecKey(
+                ProductLengthNormalizer.canonicalCategory(item.getCategory()),
+                trimText(item.getMaterial()),
+                item.getSpec(),
+                ProductLengthNormalizer.normalizeForCategory(item.getCategory(), item.getLength()));
+        return whitelist.contains(itemKey);
+    }
+
+    private Set<ActiveMaterialKey> loadActiveMaterialKeys() {
+        List<MaterialQuery.MaterialSnapshot> products = materialQuery.findActiveProducts();
+        if (products == null || products.isEmpty()) {
+            return Set.of();
+        }
+        Set<ActiveMaterialKey> keys = new HashSet<>(products.size() * 2);
+        for (MaterialQuery.MaterialSnapshot product : products) {
+            Integer spec = parseMaterialSpec(product.spec());
+            if (spec == null) {
+                continue;
             }
+            keys.add(new ActiveMaterialKey(
+                    trimText(product.brand()),
+                    ProductLengthNormalizer.canonicalCategory(product.category()),
+                    trimText(product.material()),
+                    spec,
+                    ProductLengthNormalizer.normalizeForCategory(product.category(), product.length())));
         }
-        return filtered;
+        return keys;
+    }
+
+    private static boolean matchesActiveMaterial(SupplierPriceItem item, Set<ActiveMaterialKey> activeMaterialKeys) {
+        if (activeMaterialKeys.isEmpty()) {
+            return false;
+        }
+        ActiveMaterialKey key = new ActiveMaterialKey(
+                trimText(item.getList().getBrandName()),
+                ProductLengthNormalizer.canonicalCategory(item.getCategory()),
+                trimText(item.getMaterial()),
+                item.getSpec(),
+                ProductLengthNormalizer.normalizeForCategory(item.getCategory(), item.getLength()));
+        return activeMaterialKeys.contains(key);
+    }
+
+    private static Integer parseMaterialSpec(String rawSpec) {
+        if (rawSpec == null) {
+            return null;
+        }
+        String normalized = rawSpec.trim();
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        if (normalized.startsWith("Φ") || normalized.startsWith("φ")
+                || normalized.startsWith("Ø") || normalized.startsWith("ø")) {
+            normalized = normalized.substring(1).trim();
+        }
+        if (normalized.toLowerCase(Locale.ROOT).endsWith("mm")) {
+            normalized = normalized.substring(0, normalized.length() - 2).trim();
+        }
+        try {
+            int spec = Integer.parseInt(normalized);
+            return spec > 0 ? spec : null;
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private void notifyStructureChanged(Long listId, String event) {
@@ -370,26 +578,93 @@ public class SupplierPriceService {
     }
 
     /**
-     * 从候选里挑最低价 —— **取低价的唯一实现**，单点与批量共用。
+     * 从候选里挑最低价与全部并列供应商 —— **取低价的唯一实现**，单点与批量共用。
      *
-     * <p>同价时按供应商名排序取第一个，保证结果稳定（不随查询顺序漂移）。</p>
+     * <p>二次防御性排除 {@code price <= 0} 与 {@code OUT_OF_STOCK}；同价时按
+     * 有效 {@code updatedAt DESC}（最新报价胜出）、{@code supplierName ASC}、{@code supplierId ASC}
+     * 稳定排序，并在 {@code tiedSuppliers} 返回全部同最低价供应商。</p>
      */
-    private Optional<LowestQuote> pickLowest(List<SupplierPriceItem> candidates) {
-        return candidates.stream()
-                .map(item -> new LowestQuote(
-                        item.getList().getId(),
-                        item.getList().getSupplierId(),
-                        item.getList().getSupplierName(),
-                        item.getPrice(),
-                        item.getList().getQuotedOn(),
-                        // 条目时间优先；历史条目（V217 回填前写入且没被更新过）可能为空，
-                        // 回落到表头时间，避免前端显示"未知时间"。
-                        item.getUpdatedAt() != null
-                                ? item.getUpdatedAt()
-                                : item.getList().getUpdatedAt()))
-                .min(Comparator.comparing(LowestQuote::price)
-                        .thenComparing(LowestQuote::supplierName,
-                                Comparator.nullsLast(Comparator.naturalOrder())));
+    private Optional<LowestQuote> pickLowest(List<SupplierPriceItem> candidates,
+                                             Map<Long, SupplierQuery.SupplierSnapshot> activeNormalSuppliers) {
+        List<QuoteCandidate> valid = new ArrayList<>();
+        for (SupplierPriceItem item : candidates) {
+            if (!isPositiveAvailableQuote(item) || item.getList() == null) {
+                continue;
+            }
+            Long supplierId = item.getList().getSupplierId();
+            SupplierQuery.SupplierSnapshot snapshot = supplierId == null || activeNormalSuppliers == null
+                    ? null
+                    : activeNormalSuppliers.get(supplierId);
+            String priceStatus = item.getPriceStatus() == null || item.getPriceStatus().isBlank()
+                    ? STATUS_NORMAL
+                    : item.getPriceStatus().trim().toUpperCase(Locale.ROOT);
+            valid.add(new QuoteCandidate(
+                    item.getList().getId(),
+                    supplierId,
+                    item.getList().getSupplierName(),
+                    normalizeShortName(snapshot),
+                    item.getPrice(),
+                    item.getList().getQuotedOn(),
+                    effectiveUpdatedAt(item),
+                    priceStatus,
+                    item.getRemark()));
+        }
+        if (valid.isEmpty()) {
+            return Optional.empty();
+        }
+        valid.sort(Comparator.comparing(QuoteCandidate::price)
+                .thenComparing(QuoteCandidate::updatedAt, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(QuoteCandidate::supplierName, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(QuoteCandidate::supplierId, Comparator.nullsLast(Comparator.naturalOrder())));
+
+        QuoteCandidate winner = valid.get(0);
+        BigDecimal minPrice = winner.price();
+        List<TiedSupplier> tiedSuppliers = new ArrayList<>();
+        for (QuoteCandidate candidate : valid) {
+            if (candidate.price().compareTo(minPrice) != 0) {
+                break;
+            }
+            tiedSuppliers.add(new TiedSupplier(
+                    candidate.supplierId(),
+                    candidate.supplierName(),
+                    candidate.shortName(),
+                    candidate.priceListId(),
+                    candidate.updatedAt(),
+                    candidate.priceStatus(),
+                    candidate.remark()));
+        }
+        return Optional.of(new LowestQuote(
+                winner.priceListId(),
+                winner.supplierId(),
+                winner.supplierName(),
+                winner.price(),
+                winner.quotedOn(),
+                winner.updatedAt(),
+                winner.priceStatus(),
+                winner.remark(),
+                tiedSuppliers));
+    }
+
+    private static String normalizeShortName(SupplierQuery.SupplierSnapshot snapshot) {
+        if (snapshot == null || snapshot.shortName() == null || snapshot.shortName().isBlank()) {
+            return null;
+        }
+        return snapshot.shortName();
+    }
+
+    private static String trimText(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    /** 同价并列供应商摘要（按 updatedAt DESC → supplierName ASC → supplierId ASC 排序）。 */
+    public record TiedSupplier(
+            Long supplierId,
+            String supplierName,
+            String shortName,
+            Long priceListId,
+            LocalDateTime updatedAt,
+            String priceStatus,
+            String remark) {
     }
 
     /**
@@ -411,7 +686,17 @@ public class SupplierPriceService {
             /** 供应商简称（主数据 md_supplier.short_name）；缺失时为 null，前端回退全称。 */
             String supplierShortName,
             /** 该现货价最后一次修改时间：报单比价的「现货价修改时间」直接展示它。 */
-            LocalDateTime updatedAt) {
+            LocalDateTime updatedAt,
+            /** 主最低价报价状态（NORMAL / PENDING / BUNDLED / NEGOTIABLE）。 */
+            String priceStatus,
+            /** 主最低价备注（可空）。 */
+            String remark,
+            /** 所有同最低价的并列供应商（首项恒为主供应商，供前端悬浮展示）。 */
+            List<TiedSupplier> tiedSuppliers) {
+
+        public BrandQuote {
+            tiedSuppliers = tiedSuppliers == null ? List.of() : List.copyOf(tiedSuppliers);
+        }
     }
 
     /** 某品牌某商品的最低报价。 */
@@ -421,7 +706,39 @@ public class SupplierPriceService {
             String supplierName,
             BigDecimal price,
             LocalDate quotedOn,
-            LocalDateTime updatedAt) {
+            LocalDateTime updatedAt,
+            String priceStatus,
+            String remark,
+            List<TiedSupplier> tiedSuppliers) {
+
+        public LowestQuote {
+            tiedSuppliers = tiedSuppliers == null ? List.of() : List.copyOf(tiedSuppliers);
+        }
+    }
+
+    private record EligibleContext(
+            List<SupplierPriceItem> items,
+            Map<Long, SupplierQuery.SupplierSnapshot> activeNormalSuppliers) {
+    }
+
+    private record ActiveMaterialKey(
+            String brand,
+            String category,
+            String material,
+            Integer spec,
+            String length) {
+    }
+
+    private record QuoteCandidate(
+            Long priceListId,
+            Long supplierId,
+            String supplierName,
+            String shortName,
+            BigDecimal price,
+            LocalDate quotedOn,
+            LocalDateTime updatedAt,
+            String priceStatus,
+            String remark) {
     }
 
     private SupplierPriceList requireList(Long listId) {
@@ -435,7 +752,7 @@ public class SupplierPriceService {
         if (code == null) {
             return STATUS_NORMAL;
         }
-        String upper = code.toUpperCase();
+        String upper = code.toUpperCase(Locale.ROOT);
         if (!VALID_STATUSES.contains(upper)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "未知的报价状态: " + status);
         }
@@ -457,19 +774,21 @@ public class SupplierPriceService {
      * 把各列的条目按商品聚成行。
      *
      * <p>用 {@link LinkedHashMap} 保序：行顺序按首次出现的顺序稳定下来，界面不会因为并发保存
-     * 而每次刷新都换行序。</p>
+     * 而每次刷新都换行序；盘螺历史空定尺与 {@code "-"} 统一合并至 {@code "-"} 行。</p>
      */
     private List<SupplierPriceGridResponse.Row> toRows(List<SupplierPriceList> lists) {
         Map<String, SupplierPriceGridResponse.Row> rows = new LinkedHashMap<>();
         for (SupplierPriceList list : lists) {
             Long columnId = list.getId();
             for (SupplierPriceItem item : list.getItems()) {
+                String normalizedLength = ProductLengthNormalizer.normalizeForCategory(
+                        item.getCategory(), item.getLength());
                 String key = item.getCategory() + "|" + item.getMaterial() + "|"
-                        + item.getSpec() + "|" + item.getLength();
+                        + item.getSpec() + "|" + normalizedLength;
                 SupplierPriceGridResponse.Row row = rows.computeIfAbsent(key, ignored ->
                         new SupplierPriceGridResponse.Row(
                                 item.getCategory(), item.getMaterial(), item.getSpec(),
-                                item.getLength(), new LinkedHashMap<>(), new LinkedHashMap<>(),
+                                normalizedLength, new LinkedHashMap<>(), new LinkedHashMap<>(),
                                 new LinkedHashMap<>()));
                 if (item.getPrice() != null) {
                     row.prices().put(columnId, item.getPrice());

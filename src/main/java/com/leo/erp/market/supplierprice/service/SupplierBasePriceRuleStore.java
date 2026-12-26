@@ -69,7 +69,7 @@ public class SupplierBasePriceRuleStore {
 
     private List<SupplierBasePriceRule> loadCurrent(Long supplierId, String brandName) {
         return repository
-                .findBySupplierIdAndBrandNameAndDeletedFlagFalseOrderByMaterialAscSpecAscLengthAsc(
+                .findBySupplierIdAndBrandNameAndDeletedFlagFalseOrderByCategoryAscMaterialAscSpecAscLengthAsc(
                         supplierId, brandName);
     }
 
@@ -99,19 +99,26 @@ public class SupplierBasePriceRuleStore {
     private void insertNew(SupplierBasePriceRuleRequest request, long version) {
         List<SupplierBasePriceRule> next = new ArrayList<>(request.items().size());
         SupplierBasePriceRuleRequest.ProductKey base = request.base();
+        String baseCategory = base == null ? null : SupplierBasePriceRuleService.normalizeCategory(base.category());
+        String baseLength = base == null ? null
+                : SupplierBasePriceRuleService.normalizeLength(baseCategory, base.length());
         for (SupplierBasePriceRuleRequest.Item input : request.items()) {
+            String category = SupplierBasePriceRuleService.normalizeCategory(input.category());
+            String length = SupplierBasePriceRuleService.normalizeLength(category, input.length());
             SupplierBasePriceRule rule = new SupplierBasePriceRule();
             rule.setId(snowflakeIdGenerator.nextId());
             rule.setSupplierId(request.supplierId());
             rule.setBrandName(request.brandName());
+            rule.setCategory(category);
             rule.setMaterial(input.material());
             rule.setSpec(input.spec());
-            rule.setLength(input.length());
+            rule.setLength(length);
             rule.setDelta(input.delta());
             rule.setBase(base != null
+                    && baseCategory.equals(category)
                     && base.material().equals(input.material())
                     && base.spec().equals(input.spec())
-                    && base.length().equals(input.length()));
+                    && baseLength.equals(length));
             rule.setVersion(version);
             next.add(rule);
         }
@@ -147,10 +154,20 @@ public class SupplierBasePriceRuleStore {
         SupplierBasePriceRuleResponse.ProductKey base = baseRow == null
                 ? null
                 : new SupplierBasePriceRuleResponse.ProductKey(
-                        baseRow.getMaterial(), baseRow.getSpec(), baseRow.getLength());
+                        SupplierBasePriceRuleService.normalizeCategory(baseRow.getCategory()),
+                        baseRow.getMaterial(),
+                        baseRow.getSpec(),
+                        SupplierBasePriceRuleService.normalizeLength(baseRow.getCategory(), baseRow.getLength()));
         List<SupplierBasePriceRuleResponse.Item> items = rows.stream()
-                .map(row -> new SupplierBasePriceRuleResponse.Item(
-                        row.getMaterial(), row.getSpec(), row.getLength(), row.getDelta()))
+                .map(row -> {
+                    String category = SupplierBasePriceRuleService.normalizeCategory(row.getCategory());
+                    return new SupplierBasePriceRuleResponse.Item(
+                            category,
+                            row.getMaterial(),
+                            row.getSpec(),
+                            SupplierBasePriceRuleService.normalizeLength(category, row.getLength()),
+                            row.getDelta());
+                })
                 .toList();
         return new SupplierBasePriceRuleResponse(supplierId, brandName, base, items, version);
     }

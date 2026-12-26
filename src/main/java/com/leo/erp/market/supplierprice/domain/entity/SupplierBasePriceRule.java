@@ -37,6 +37,10 @@ public class SupplierBasePriceRule extends AbstractAuditableEntity {
     @Column(name = "brand_name", nullable = false, length = 64)
     private String brandName;
 
+    /** 商品类别(如 直条/盘螺/线材; 历史数据或未传时为空串), 与价格表 {@code category} 同口径。 */
+    @Column(name = "category", nullable = false, length = 16)
+    private String category = "";
+
     /** 材质; 定尺已拆到 {@link #length}, 不得含「9米」。 */
     @Column(name = "material", nullable = false, length = 16)
     private String material;
@@ -45,7 +49,7 @@ public class SupplierBasePriceRule extends AbstractAuditableEntity {
     @Column(name = "spec", nullable = false)
     private Integer spec;
 
-    /** 定尺; 无定尺概念时存空串。 */
+    /** 定尺; 盘螺无定尺统一存 {@code "-"}, 其余无定尺存空串。 */
     @Column(name = "length", nullable = false, length = 16)
     private String length;
 

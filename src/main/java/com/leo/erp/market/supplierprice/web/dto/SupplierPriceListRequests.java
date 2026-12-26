@@ -45,8 +45,9 @@ public final class SupplierPriceListRequests {
     /**
      * 保存某一列的格子（整组替换）。
      *
-     * <p>只提交实际填了价的格子：未报价的格子由前端省略，服务端据此删除对应条目 ——
-     * 这样"清空一个格子的价"才能真的落库，而不是留下一条 price=null 的幽灵条目。</p>
+     * <p>三态语义：有效报价（{@code price != null}）与空格显式标无货
+     * （{@code price == null && priceStatus == OUT_OF_STOCK}）由前端提交；
+     * 未填价的空格由前端省略，服务端据此删除对应条目。其余状态传 {@code price == null} 返回 422。</p>
      *
      * <p>{@code expectedVersion} 是乐观锁前置条件：同一列可能被两个人同时编辑，
      * 版本不符返回 409，避免后保存的人静默覆盖前一个人刚录入的价。</p>
@@ -74,7 +75,6 @@ public final class SupplierPriceListRequests {
             @Min(value = 1, message = "规格必须大于 0")
             Integer spec,
 
-            @NotNull(message = "定尺不能为空")
             @Size(max = 16, message = "定尺名称过长")
             String length,
 

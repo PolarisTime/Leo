@@ -345,6 +345,9 @@ leo:
     quotation:
       # 写接口是否强制要求资源版本前置条件头 X-Resource-Version(缺失返回 428); 灰度兼容期可临时关闭
       require-resource-version: ${LEO_MARKET_QUOTATION_REQUIRE_RESOURCE_VERSION:true}
+    supplier-price:
+      # 最低报价参与比价的最大有效天数(默认 1 天，过期不参与；<=0 表示关闭过期过滤)
+      max-age-days: ${LEO_MARKET_SUPPLIER_PRICE_MAX_AGE_DAYS:1}
     steel-quote:
       # Mysteel 行情抓取总开关(含定时任务与手动同步接口)
       enabled: ${LEO_MARKET_STEEL_QUOTE_ENABLED:true}

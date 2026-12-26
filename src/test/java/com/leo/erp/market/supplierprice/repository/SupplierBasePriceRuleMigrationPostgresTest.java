@@ -44,6 +44,9 @@ class SupplierBasePriceRuleMigrationPostgresTest {
         assertThat(columnNullable("supplier_id")).isFalse();
         assertThat(columnType("brand_name")).isEqualTo("character varying");
         assertThat(columnMaxLength("brand_name")).isEqualTo(64);
+        assertThat(columnType("category")).isEqualTo("character varying");
+        assertThat(columnMaxLength("category")).isEqualTo(16);
+        assertThat(columnNullable("category")).isFalse();
         assertThat(columnType("material")).isEqualTo("character varying");
         assertThat(columnMaxLength("material")).isEqualTo(16);
         assertThat(columnType("spec")).isEqualTo("integer");
@@ -74,7 +77,7 @@ class SupplierBasePriceRuleMigrationPostgresTest {
         String definition = indexDefinition("uk_supplier_base_price_rule_key");
 
         assertThat(definition).contains("UNIQUE")
-                .contains("(supplier_id, brand_name, material, spec, length)")
+                .contains("(supplier_id, brand_name, category, material, spec, length)")
                 .contains("deleted_flag = false");
     }
 
@@ -115,7 +118,7 @@ class SupplierBasePriceRuleMigrationPostgresTest {
     @Test
     void v198_仓储查询在真实库上可执行() {
         assertThat(repository
-                .findBySupplierIdAndBrandNameAndDeletedFlagFalseOrderByMaterialAscSpecAscLengthAsc(
+                .findBySupplierIdAndBrandNameAndDeletedFlagFalseOrderByCategoryAscMaterialAscSpecAscLengthAsc(
                         -1L, "不存在的品牌"))
                 .isEmpty();
         assertThat(repository.findLatestVersion(-1L, "不存在的品牌")).isNull();

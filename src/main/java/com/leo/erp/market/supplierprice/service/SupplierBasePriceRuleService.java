@@ -3,6 +3,7 @@ package com.leo.erp.market.supplierprice.service;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
 import com.leo.erp.common.support.KeyedLockRegistry;
+import com.leo.erp.common.support.ProductLengthNormalizer;
 import com.leo.erp.market.supplierprice.web.dto.SupplierBasePriceRuleRequest;
 import com.leo.erp.market.supplierprice.web.dto.SupplierBasePriceRuleResponse;
 import com.leo.erp.master.api.SupplierQuery;
@@ -54,40 +55,58 @@ public class SupplierBasePriceRuleService {
     /**
      * 跨字段校验(bean validation 管不到的规则)。
      *
-     * <p>① 同一套规则内 {@code (material, spec, length)} 不得重复 —— 否则整组替换后同一规格会有两个
-     * delta, 前端无法判断用哪个; ② 基价规格必须出现在 items 中且 delta 必须为 0 —— 否则「基价 0 元 +
-     * 全部加减」的口径无从成立。</p>
+     * <p>① 同一套规则内 {@code (category, material, spec, length)} 不得重复（不同品类允许同材质/规格/定尺）；
+     * ② 基价规格必须出现在 items 中且 delta 必须为 0（非基价项同样支持 {@code delta = 0}）。</p>
      */
     private void validateRule(SupplierBasePriceRuleRequest request) {
         Set<String> keys = new HashSet<>();
         for (SupplierBasePriceRuleRequest.Item item : request.items()) {
-            String key = keyOf(item.material(), item.spec(), item.length());
+            String category = normalizeCategory(item.category());
+            String length = normalizeLength(category, item.length());
+            String key = keyOf(category, item.material(), item.spec(), length);
             if (!keys.add(key)) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-                        "规则项重复: " + describe(item.material(), item.spec(), item.length()));
+                        "规则项重复: " + describe(category, item.material(), item.spec(), length));
             }
         }
         SupplierBasePriceRuleRequest.ProductKey base = request.base();
         if (base == null) {
             return;
         }
-        String baseKey = keyOf(base.material(), base.spec(), base.length());
+        String baseCategory = normalizeCategory(base.category());
+        String baseLength = normalizeLength(baseCategory, base.length());
+        String baseKey = keyOf(baseCategory, base.material(), base.spec(), baseLength);
         SupplierBasePriceRuleRequest.Item baseItem = request.items().stream()
-                .filter(item -> keyOf(item.material(), item.spec(), item.length()).equals(baseKey))
+                .filter(item -> {
+                    String itemCategory = normalizeCategory(item.category());
+                    String itemLength = normalizeLength(itemCategory, item.length());
+                    return keyOf(itemCategory, item.material(), item.spec(), itemLength).equals(baseKey);
+                })
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(ErrorCode.VALIDATION_ERROR,
-                        "基价规格必须出现在规则项中: " + describe(base.material(), base.spec(), base.length())));
+                        "基价规格必须出现在规则项中: "
+                                + describe(baseCategory, base.material(), base.spec(), baseLength)));
         if (baseItem.delta().signum() != 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-                    "基价行的加价必须为 0: " + describe(base.material(), base.spec(), base.length()));
+                    "基价行的加价必须为 0: "
+                            + describe(baseCategory, base.material(), base.spec(), baseLength));
         }
     }
 
-    private String keyOf(String material, Integer spec, String length) {
-        return material + KEY_SEPARATOR + spec + KEY_SEPARATOR + length;
+    static String normalizeCategory(String category) {
+        return category == null ? "" : category.trim();
     }
 
-    private String describe(String material, Integer spec, String length) {
-        return material + " " + spec + " " + length;
+    static String normalizeLength(String category, String length) {
+        return ProductLengthNormalizer.normalizeForCategory(category, length);
+    }
+
+    private String keyOf(String category, String material, Integer spec, String length) {
+        return category + KEY_SEPARATOR + material + KEY_SEPARATOR + spec + KEY_SEPARATOR + length;
+    }
+
+    private String describe(String category, String material, Integer spec, String length) {
+        String prefix = category.isEmpty() ? "" : category + " ";
+        return prefix + material + " " + spec + " " + length;
     }
 }

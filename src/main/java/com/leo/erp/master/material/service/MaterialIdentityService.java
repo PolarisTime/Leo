@@ -2,7 +2,9 @@ package com.leo.erp.master.material.service;
 
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
+import com.leo.erp.common.support.ProductLengthNormalizer;
 import com.leo.erp.common.support.TradeItemCalculator;
+import com.leo.erp.master.material.domain.MaterialTypes;
 import com.leo.erp.master.material.domain.entity.Material;
 import com.leo.erp.master.material.repository.MaterialRepository;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -32,11 +34,14 @@ class MaterialIdentityService {
     }
 
     Identity identity(MaterialImportData data) {
-        return identity(data.brand(), data.material(), data.spec(), data.length());
+        return identity(data.brand(), data.material(), data.spec(),
+                canonicalLength(data.isExpense(), data.category(), data.length()));
     }
 
     Identity identity(Material material) {
-        return identity(material.getBrand(), material.getMaterial(), material.getSpec(), material.getLength());
+        return identity(material.getBrand(), material.getMaterial(), material.getSpec(),
+                canonicalLength(MaterialTypes.isExpense(material.getMaterialType()),
+                        material.getCategory(), material.getLength()));
     }
 
     void ensureUnique(Long excludedId, Identity identity) {
@@ -97,7 +102,10 @@ class MaterialIdentityService {
                 && sameText(existing.getMaterial(), data.material())
                 && sameText(existing.getCategory(), data.category())
                 && sameText(existing.getSpec(), data.spec())
-                && sameText(existing.getLength(), data.length())
+                && sameText(
+                        canonicalLength(MaterialTypes.isExpense(existing.getMaterialType()),
+                                existing.getCategory(), existing.getLength()),
+                        canonicalLength(data.isExpense(), data.category(), data.length()))
                 && sameText(existing.getUnit(), data.unit())
                 && sameText(
                 existing.getQuantityUnit(),
@@ -108,6 +116,10 @@ class MaterialIdentityService {
                 && sameDecimal(existing.getUnitPrice(), data.unitPrice())
                 && sameText(existing.getRemark(), data.remark())
                 && sameMaterialType(existing.getMaterialType(), data);
+    }
+
+    private static String canonicalLength(boolean expense, String category, String length) {
+        return expense ? length : ProductLengthNormalizer.normalizeMaterialLength(category, length);
     }
 
     /** 商品类型比较：存量行为空视为实体商品（V122 回填前的历史数据）。 */

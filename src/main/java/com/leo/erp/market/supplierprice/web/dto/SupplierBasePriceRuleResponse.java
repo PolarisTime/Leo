@@ -31,18 +31,30 @@ public record SupplierBasePriceRuleResponse(
         @JsonSerialize(using = NumericLongSerializer.class)
         Long version) {
 
-    /** 规格定位键(材质 + 直径 + 定尺)。 */
+    /** 规格定位键(类别 + 材质 + 直径 + 定尺)。 */
     public record ProductKey(
+            String category,
             String material,
             Integer spec,
             String length) {
+
+        /** 兼容未携带类别的旧调用方。 */
+        public ProductKey(String material, Integer spec, String length) {
+            this("", material, spec, length);
+        }
     }
 
-    /** 一条规则项: 相对基价的加减, 可为负; 两位小数。 */
+    /** 一条规则项: 相对基价的加减, 可为负或 0; 两位小数。 */
     public record Item(
+            String category,
             String material,
             Integer spec,
             String length,
             BigDecimal delta) {
+
+        /** 兼容未携带类别的旧调用方。 */
+        public Item(String material, Integer spec, String length, BigDecimal delta) {
+            this("", material, spec, length, delta);
+        }
     }
 }
