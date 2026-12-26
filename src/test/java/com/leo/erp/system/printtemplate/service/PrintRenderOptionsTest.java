@@ -117,4 +117,36 @@ class PrintRenderOptionsTest {
 
         assertThat(options.splitItemIds()).containsExactly("7");
     }
+
+    @Test
+    void fromShouldParseItemQuantitiesByItemIdAndIgnoreInvalidEntries() {
+        Map<String, Object> rawQuantities = new HashMap<>();
+        rawQuantities.put(" 1001 ", 5);
+        rawQuantities.put("1002", "3");
+        rawQuantities.put("1003", 0);
+        rawQuantities.put("1004", -2);
+        rawQuantities.put("1005", "1.5");
+        rawQuantities.put(" ", 4);
+        Map<String, Object> options = new HashMap<>();
+        options.put("itemQuantitiesByItemId", rawQuantities);
+
+        assertThat(PrintRenderOptions.from(options).itemQuantitiesByItemId())
+                .containsExactlyInAnyOrderEntriesOf(Map.of("1001", 5, "1002", 3));
+    }
+
+    @Test
+    void jsonShouldDeserializeItemQuantitiesByItemId() throws Exception {
+        ObjectMapper objectMapper = new com.leo.erp.common.config.JacksonConfig("Asia/Shanghai").createJsonMapper();
+        PrintRenderOptions options = objectMapper.readValue(
+                """
+                {"itemQuantitiesByItemId":{"357099695337644032":5,"357099695341838336":3}}
+                """,
+                PrintRenderOptions.class);
+
+        assertThat(options.itemQuantitiesByItemId())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        "357099695337644032", 5,
+                        "357099695341838336", 3
+                ));
+    }
 }

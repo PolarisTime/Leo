@@ -3,6 +3,8 @@ package com.leo.erp.system.printtemplate.service;
 import com.leo.erp.system.printtemplate.api.PrintItemOptions;
 
 import java.math.BigDecimal;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -17,7 +19,8 @@ public record PrintRenderOptions(
         List<String> itemOrder,
         List<String> selectedItemIds,
         Integer splitPieceCount,
-        List<String> splitItemIds
+        List<String> splitItemIds,
+        Map<String, Integer> itemQuantitiesByItemId
 ) {
 
     public PrintRenderOptions {
@@ -34,10 +37,38 @@ public record PrintRenderOptions(
         selectedItemIds = normalizeSelectedItemIds(selectedItemIds);
         splitPieceCount = normalizeSplitPieceCount(splitPieceCount);
         splitItemIds = normalizeSplitItemIds(splitItemIds);
+        itemQuantitiesByItemId = normalizeItemQuantitiesByItemId(itemQuantitiesByItemId);
+    }
+
+    public PrintRenderOptions(
+            boolean hideUnitPrice,
+            boolean hideRemark,
+            boolean mergeEquivalentItems,
+            String brandOverride,
+            Map<String, String> brandOverrides,
+            Map<String, String> brandOverridesByItemId,
+            List<String> itemOrder,
+            List<String> selectedItemIds,
+            Integer splitPieceCount,
+            List<String> splitItemIds
+    ) {
+        this(
+                hideUnitPrice,
+                hideRemark,
+                mergeEquivalentItems,
+                brandOverride,
+                brandOverrides,
+                brandOverridesByItemId,
+                itemOrder,
+                selectedItemIds,
+                splitPieceCount,
+                splitItemIds,
+                Map.of()
+        );
     }
 
     public static PrintRenderOptions defaults() {
-        return new PrintRenderOptions(false, false, true, "", Map.of(), Map.of(), List.of(), null, null, null);
+        return new PrintRenderOptions(false, false, true, "", Map.of(), Map.of(), List.of(), null, null, null, Map.of());
     }
 
     public static PrintRenderOptions from(Object rawOptions) {
@@ -57,8 +88,9 @@ public record PrintRenderOptions(
                 itemOptions.brandOverridesByItemId(),
                 itemOptions.itemOrder(),
                 options.containsKey("selectedItemIds") ? rawSelectedItemIds(options.get("selectedItemIds")) : null,
-                rawSplitPieceCount(options.get("splitPieceCount")),
-                options.containsKey("splitItemIds") ? rawSelectedItemIds(options.get("splitItemIds")) : null
+                rawPositiveInteger(options.get("splitPieceCount")),
+                options.containsKey("splitItemIds") ? rawSelectedItemIds(options.get("splitItemIds")) : null,
+                rawItemQuantitiesByItemId(options.get("itemQuantitiesByItemId"))
         );
     }
 
@@ -105,8 +137,42 @@ public record PrintRenderOptions(
         return value == null || value < 1 ? null : value;
     }
 
-    /** 兼容 JSON 数字与字符串形式，非法或 &lt;1 一律视为不拆分（null）。 */
-    private static Integer rawSplitPieceCount(Object rawValue) {
+    private static Map<String, Integer> normalizeItemQuantitiesByItemId(Map<String, Integer> values) {
+        if (values == null || values.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Integer> normalized = new LinkedHashMap<>();
+        values.forEach((key, value) -> {
+            if (key == null || value == null || value < 1) {
+                return;
+            }
+            String trimmedKey = key.trim();
+            if (!trimmedKey.isBlank()) {
+                normalized.put(trimmedKey, value);
+            }
+        });
+        return normalized.isEmpty() ? Map.of() : Collections.unmodifiableMap(normalized);
+    }
+
+    private static Map<String, Integer> rawItemQuantitiesByItemId(Object rawValue) {
+        if (!(rawValue instanceof Map<?, ?> entries) || entries.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Integer> parsed = new LinkedHashMap<>();
+        entries.forEach((key, value) -> {
+            if (key == null) {
+                return;
+            }
+            Integer quantity = rawPositiveInteger(value);
+            if (quantity != null) {
+                parsed.put(String.valueOf(key), quantity);
+            }
+        });
+        return parsed;
+    }
+
+    /** 兼容 JSON 数字与字符串形式，非法或 &lt;1 一律忽略（null）。 */
+    private static Integer rawPositiveInteger(Object rawValue) {
         if (rawValue == null) {
             return null;
         }

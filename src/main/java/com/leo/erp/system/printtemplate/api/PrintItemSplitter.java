@@ -182,6 +182,61 @@ public final class PrintItemSplitter {
         return rows;
     }
 
+    /**
+     * 按逐行「本次打印件数」缩放明细（用于先打 5 件、后打 5 件的分批打印场景）。
+     *
+     * <p>仅当目标件数为 1..原数量-1 时按比例缩放重量与金额；未配置、非法或 ≥ 原数量的行原样保留。</p>
+     */
+    public static List<Map<String, String>> applyQuantityOverrides(
+            List<Map<String, String>> items,
+            Map<String, Integer> itemQuantitiesByItemId
+    ) {
+        if (items == null || items.isEmpty() || itemQuantitiesByItemId == null || itemQuantitiesByItemId.isEmpty()) {
+            return items;
+        }
+        List<Map<String, String>> result = new ArrayList<>(items.size());
+        boolean changed = false;
+        for (Map<String, String> item : items) {
+            Integer overrideQty = item == null ? null : itemQuantitiesByItemId.get(item.get("id"));
+            if (overrideQty == null || overrideQty < 1) {
+                result.add(item);
+                continue;
+            }
+            BigDecimal totalQuantity = decimal(item.get(QUANTITY_FIELD));
+            BigDecimal targetQuantity = BigDecimal.valueOf(overrideQty);
+            if (totalQuantity == null || totalQuantity.signum() <= 0 || targetQuantity.compareTo(totalQuantity) >= 0) {
+                result.add(item);
+                continue;
+            }
+            changed = true;
+            Map<String, String> scaled = new LinkedHashMap<>(item);
+            scaled.put(QUANTITY_FIELD, plainQuantity(targetQuantity));
+            BigDecimal totalWeight = decimal(item.get(WEIGHT_FIELD));
+            if (totalWeight != null) {
+                scaled.put(WEIGHT_FIELD, fixed(scaleDecimal(totalWeight, targetQuantity, totalQuantity, WEIGHT_SCALE), WEIGHT_SCALE));
+            }
+            BigDecimal totalAmount = decimal(item.get(AMOUNT_FIELD));
+            if (totalAmount != null) {
+                scaled.put(AMOUNT_FIELD, fixed(scaleDecimal(totalAmount, targetQuantity, totalQuantity, AMOUNT_SCALE), AMOUNT_SCALE));
+            }
+            result.add(scaled);
+        }
+        return changed ? result : items;
+    }
+
+    /** 按「部分数量 / 原数量」比例缩放重量或金额（唯一口径，供打印渲染与套打导出复用）。 */
+    public static BigDecimal scaleDecimal(
+            BigDecimal total,
+            BigDecimal partQuantity,
+            BigDecimal totalQuantity,
+            int scale
+    ) {
+        if (total == null || partQuantity == null || totalQuantity == null || totalQuantity.signum() <= 0) {
+            return total;
+        }
+        return total.multiply(partQuantity).divide(totalQuantity, scale, RoundingMode.HALF_UP);
+    }
+
     private static boolean isActive(Integer splitPieceCount) {
         return splitPieceCount != null && splitPieceCount >= 1;
     }
@@ -195,7 +250,7 @@ public final class PrintItemSplitter {
         if (total == null) {
             return BigDecimal.ZERO;
         }
-        return total.multiply(cumulative).divide(totalQuantity, scale, RoundingMode.HALF_UP);
+        return scaleDecimal(total, cumulative, totalQuantity, scale);
     }
 
     private static BigDecimal decimal(String value) {

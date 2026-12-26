@@ -199,4 +199,35 @@ class SalesOrderPrintDocumentFactoryTest {
         assertThat(document.pages().get(0).lines()).hasSize(1);
         assertThat(document.pages().get(0).lines().get(0).quantity()).isEqualTo(100);
     }
+
+    @Test
+    void create_shouldScaleQuantityAndWeightWhenItemQuantitiesByItemIdProvided() {
+        SalesOrderItem first = new SalesOrderItem();
+        first.setId(1L);
+        first.setLineNo(1);
+        first.setQuantity(10);
+        first.setPieceWeightTon(new BigDecimal("2.05000000"));
+        first.setWeightTon(new BigDecimal("20.50000000"));
+        SalesOrderItem second = new SalesOrderItem();
+        second.setId(2L);
+        second.setLineNo(2);
+        second.setQuantity(6);
+        second.setPieceWeightTon(new BigDecimal("2.05000000"));
+        second.setWeightTon(new BigDecimal("12.30000000"));
+        SalesOrder order = new SalesOrder();
+        order.setItems(List.of(first, second));
+
+        SalesOrderPrintXlsxOptions options = new SalesOrderPrintXlsxOptions(
+                false, false, "", Map.of(), Map.of(), List.of(), List.of("1", "2"), null, null, Map.of("1", 5));
+        SalesOrderPrintDocument document = factory.create(order, options, 7);
+
+        SalesOrderPrintPage page = document.pages().get(0);
+        assertThat(page.lines()).hasSize(2);
+        assertThat(page.lines().get(0).quantity()).isEqualTo(5);
+        assertThat(page.lines().get(0).weightTon()).isEqualByComparingTo("10.25");
+        assertThat(page.lines().get(1).quantity()).isEqualTo(6);
+        assertThat(page.lines().get(1).weightTon()).isEqualByComparingTo("12.30");
+        assertThat(page.totalQuantity()).isEqualTo(11);
+        assertThat(page.totalWeight()).isEqualByComparingTo("22.55");
+    }
 }

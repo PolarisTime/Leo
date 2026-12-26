@@ -116,6 +116,9 @@ public class PrintScriptService {
         items = applyItemSelection(items, options);
         items = applyItemOrder(items, options);
         applyPrintOptions(data, items, options);
+        // 分批打印的「本次打印件数」在同款合并前按行缩放，合并后合计自动准确汇总本次数量/重量/金额。
+        items = PrintItemSplitter.applyQuantityOverrides(
+                items, options == null ? null : options.itemQuantitiesByItemId());
         Set<String> splitItemIds = options == null || options.splitItemIds() == null
                 ? null
                 : new HashSet<>(options.splitItemIds());

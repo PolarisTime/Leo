@@ -2,6 +2,8 @@ package com.leo.erp.sales.order.service;
 
 import com.leo.erp.system.printtemplate.api.PrintItemOptions;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -15,7 +17,8 @@ public record SalesOrderPrintXlsxOptions(
         List<String> itemOrder,
         List<String> selectedItemIds,
         Integer splitPieceCount,
-        List<String> splitItemIds
+        List<String> splitItemIds,
+        Map<String, Integer> itemQuantitiesByItemId
 ) {
 
     public SalesOrderPrintXlsxOptions {
@@ -32,10 +35,36 @@ public record SalesOrderPrintXlsxOptions(
         selectedItemIds = normalizeSelectedItemIds(selectedItemIds);
         splitPieceCount = normalizeSplitPieceCount(splitPieceCount);
         splitItemIds = normalizeSplitItemIds(splitItemIds);
+        itemQuantitiesByItemId = normalizeItemQuantitiesByItemId(itemQuantitiesByItemId);
+    }
+
+    public SalesOrderPrintXlsxOptions(
+            boolean hideUnitPrice,
+            boolean hideRemark,
+            String brandOverride,
+            Map<String, String> brandOverrides,
+            Map<String, String> brandOverridesByItemId,
+            List<String> itemOrder,
+            List<String> selectedItemIds,
+            Integer splitPieceCount,
+            List<String> splitItemIds
+    ) {
+        this(
+                hideUnitPrice,
+                hideRemark,
+                brandOverride,
+                brandOverrides,
+                brandOverridesByItemId,
+                itemOrder,
+                selectedItemIds,
+                splitPieceCount,
+                splitItemIds,
+                Map.of()
+        );
     }
 
     public static SalesOrderPrintXlsxOptions defaults() {
-        return new SalesOrderPrintXlsxOptions(false, false, "", Map.of(), Map.of(), List.of(), null, null, null);
+        return new SalesOrderPrintXlsxOptions(false, false, "", Map.of(), Map.of(), List.of(), null, null, null, Map.of());
     }
 
     public PrintItemOptions itemOptions() {
@@ -72,5 +101,22 @@ public record SalesOrderPrintXlsxOptions(
 
     private static Integer normalizeSplitPieceCount(Integer value) {
         return value == null || value < 1 ? null : value;
+    }
+
+    private static Map<String, Integer> normalizeItemQuantitiesByItemId(Map<String, Integer> values) {
+        if (values == null || values.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Integer> normalized = new LinkedHashMap<>();
+        values.forEach((key, value) -> {
+            if (key == null || value == null || value < 1) {
+                return;
+            }
+            String trimmedKey = key.trim();
+            if (!trimmedKey.isBlank()) {
+                normalized.put(trimmedKey, value);
+            }
+        });
+        return normalized.isEmpty() ? Map.of() : Collections.unmodifiableMap(normalized);
     }
 }

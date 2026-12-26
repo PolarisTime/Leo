@@ -230,4 +230,30 @@ class PrintItemSplitterTest {
         assertThat(rows).hasSize(1);
         assertThat(rows.get(0)).doesNotContainKey(PrintItemSplitter.SPLIT_REQUEST_FIELD);
     }
+
+    @Test
+    void applyQuantityOverridesShouldScaleQuantityWeightAndAmountProportionally() {
+        Map<String, String> first = item("10", "20.50000000", "73800.00");
+        Map<String, String> second = item("6", "12.30000000", "44280.00");
+        second.put("id", "1002");
+
+        List<Map<String, String>> rows = PrintItemSplitter.applyQuantityOverrides(
+                List.of(first, second), Map.of("1001", 5));
+
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0)).containsEntry("quantity", "5");
+        assertThat(new BigDecimal(rows.get(0).get("weightTon"))).isEqualByComparingTo("10.25");
+        assertThat(rows.get(0)).containsEntry("amount", "36900.00");
+        // 未覆盖行原样保留
+        assertThat(rows.get(1)).isSameAs(second);
+    }
+
+    @Test
+    void applyQuantityOverridesShouldNeverInflateAboveOriginalQuantity() {
+        List<Map<String, String>> items = List.of(item("10", "20.50000000", "73800.00"));
+
+        assertThat(PrintItemSplitter.applyQuantityOverrides(items, Map.of("1001", 10))).isSameAs(items);
+        assertThat(PrintItemSplitter.applyQuantityOverrides(items, Map.of("1001", 15))).isSameAs(items);
+        assertThat(PrintItemSplitter.applyQuantityOverrides(items, Map.of("1001", 0))).isSameAs(items);
+    }
 }

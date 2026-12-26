@@ -1,5 +1,6 @@
 package com.leo.erp.sales.order.service.print;
 
+import com.leo.erp.common.support.PrecisionConstants;
 import com.leo.erp.sales.order.domain.entity.SalesOrder;
 import com.leo.erp.sales.order.domain.entity.SalesOrderItem;
 import com.leo.erp.sales.order.service.SalesOrderPrintXlsxOptions;
@@ -51,15 +52,28 @@ public class SalesOrderPrintDocumentFactory {
     }
 
     private SalesOrderPrintLine toLine(SalesOrderItem item, SalesOrderPrintXlsxOptions options) {
+        String itemId = item.getId() == null ? "" : String.valueOf(item.getId());
+        Integer quantity = item.getQuantity();
+        BigDecimal weightTon = item.getWeightTon();
+        Integer overrideQty = options.itemQuantitiesByItemId().get(itemId);
+        if (overrideQty != null && overrideQty >= 1 && quantity != null && overrideQty < quantity) {
+            weightTon = PrintItemSplitter.scaleDecimal(
+                    weightTon,
+                    BigDecimal.valueOf(overrideQty),
+                    BigDecimal.valueOf(quantity),
+                    PrecisionConstants.WEIGHT_SCALE
+            );
+            quantity = overrideQty;
+        }
         return new SalesOrderPrintLine(
-                item.getId() == null ? "" : String.valueOf(item.getId()),
+                itemId,
                 brand(item, options.itemOptions()),
                 item.getCategory(),
                 item.getMaterial(),
                 specLengthResolver.apply(item.getSpec(), item.getLength()),
-                item.getQuantity(),
+                quantity,
                 item.getPieceWeightTon(),
-                item.getWeightTon(),
+                weightTon,
                 options.hideUnitPrice() ? null : item.getUnitPrice()
         );
     }
