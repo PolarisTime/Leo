@@ -4,6 +4,7 @@ import com.leo.erp.common.api.ApiVersion;
 import com.leo.erp.common.error.BusinessException;
 import com.leo.erp.common.error.ErrorCode;
 import com.leo.erp.market.service.SteelQuoteMatchService;
+import com.leo.erp.market.web.dto.MarketReconciliationResponse;
 import com.leo.erp.market.web.dto.MaterialPriceMatchResponse;
 import com.leo.erp.security.permission.PermissionCodes;
 import com.leo.erp.security.permission.RequirePermission;
@@ -60,6 +61,18 @@ public class MaterialPriceMatchController {
                 .skip((long) page * size)
                 .limit(size)
                 .toList();
+    }
+
+    @Operation(summary = "网价差异对账",
+            description = "汇总最新网价与系统主数据的覆盖情况、未命中商品、网价新出现的名称及双侧下拉候选。需 MATERIAL_PRICE_MATCHES_READ 权限。")
+    @GetMapping("/reconciliation")
+    @RequirePermission(PermissionCodes.MATERIAL_PRICE_MATCHES_READ)
+    public MarketReconciliationResponse reconciliation(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate quoteDate,
+            @RequestParam(required = false) String period,
+            @RequestParam(required = false, defaultValue = "MYSTEEL") String source,
+            @RequestParam(required = false) String region) {
+        return steelQuoteMatchService.reconcile(quoteDate, period, source, region);
     }
 
 }

@@ -9,6 +9,11 @@ import com.leo.erp.market.mysteel.MysteelProperties;
 import com.leo.erp.market.lengthpremium.service.LengthPremiumService;
 import com.leo.erp.market.repository.SteelArticleRepository;
 import com.leo.erp.market.repository.SteelQuoteRepository;
+import com.leo.erp.market.web.dto.MarketReconciliationResponse;
+import com.leo.erp.market.web.dto.MarketReconciliationResponse.QuoteSideOptions;
+import com.leo.erp.market.web.dto.MarketReconciliationResponse.SystemSideOptions;
+import com.leo.erp.market.web.dto.MarketReconciliationResponse.UnmatchedMaterialItem;
+import com.leo.erp.market.web.dto.MarketReconciliationResponse.UnmatchedQuoteValue;
 import com.leo.erp.market.web.dto.MaterialPriceMatchResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -18,9 +23,13 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -129,22 +138,113 @@ public class SteelQuoteMatchService {
                 .findBySourceAndMarketAndQuoteDateAndPeriodAndDeletedFlagFalse(
                         effectiveSource, market, quoteDate, quotePeriod);
         List<MaterialQuery.MaterialSnapshot> materials = materialQuery.findActiveProducts();
-        Map<String, String> effectiveBreedMap = mergeAliasMap(
-                properties.getMatch().getBreedMap(), loadTableAliasMap(ValueAliasDimension.CATEGORY));
-        Map<String, String> tableBrandMap = steelx ? Map.of() : loadTableAliasMap(ValueAliasDimension.BRAND);
-        Map<String, String> effectiveBrandMap = steelx
-                ? Map.of()
-                : mergeAliasMap(properties.getMatch().getBrandAlias(), tableBrandMap);
+        AliasContext aliases = loadAliasContext(steelx);
         Map<QuoteKey, SteelQuote> indexedQuotes = steelx ? Map.of() : indexQuotes(quotes);
 
         List<MaterialPriceMatchResponse> rows = new ArrayList<>(materials.size());
         for (MaterialQuery.MaterialSnapshot material : materials) {
             rows.add(steelx
-                    ? matchOneNonBranded(material, quoteDate, quotePeriod, quotes, effectiveBreedMap)
-                    : matchOne(material, quoteDate, quotePeriod, indexedQuotes, tableBrandMap,
-                            effectiveBrandMap, effectiveBreedMap));
+                    ? matchOneNonBranded(material, quoteDate, quotePeriod, quotes, aliases)
+                    : matchOne(material, quoteDate, quotePeriod, indexedQuotes, aliases));
         }
         return rows;
+    }
+
+    /**
+     * 网价差异对账：汇总最新网价与系统主数据的覆盖情况、未命中商品、网价新出现的名称及双侧下拉候选。
+     */
+    @Transactional(readOnly = true)
+    public MarketReconciliationResponse reconcile(LocalDate date, String period, String source, String region) {
+        boolean steelx = SteelQuoteStore.SOURCE_STEELX.equalsIgnoreCase(source);
+        String effectiveSource = steelx ? SteelQuoteStore.SOURCE_STEELX : SteelQuoteStore.SOURCE_MYSTEEL;
+        String market = steelx
+                ? (region == null || region.isBlank() ? properties.getMarket() : region.trim())
+                : properties.getMarket();
+
+        List<MaterialQuery.MaterialSnapshot> materials = materialQuery.findActiveProducts();
+        SystemSideOptions systemOptions = buildSystemOptions(materials);
+
+        Optional<SteelArticle> latest = date == null
+                ? articleRepository.findFirstBySourceAndMarketAndDeletedFlagFalseOrderByArticleDateDescArticleTimeDesc(
+                        effectiveSource, market)
+                : articleRepository.findFirstBySourceAndMarketAndArticleDateAndDeletedFlagFalseOrderByArticleTimeDesc(
+                        effectiveSource, market, date);
+        if (latest.isEmpty()) {
+            return new MarketReconciliationResponse(
+                    date,
+                    period,
+                    effectiveSource,
+                    market,
+                    0,
+                    materials.size(),
+                    0,
+                    materials.size(),
+                    new QuoteSideOptions(List.of(), List.of(), List.of(), List.of()),
+                    systemOptions,
+                    List.of(),
+                    List.of());
+        }
+        SteelArticle article = latest.get();
+        LocalDate quoteDate = article.getArticleDate();
+        String quotePeriod = (period != null && !period.isBlank()) ? period.trim() : article.getPeriod();
+        List<SteelQuote> quotes = quoteRepository
+                .findBySourceAndMarketAndQuoteDateAndPeriodAndDeletedFlagFalse(
+                        effectiveSource, market, quoteDate, quotePeriod);
+        AliasContext aliases = loadAliasContext(steelx);
+        Map<QuoteKey, SteelQuote> indexedQuotes = steelx ? Map.of() : indexQuotes(quotes);
+
+        int matchedCount = 0;
+        List<UnmatchedMaterialItem> unmatchedMaterials = new ArrayList<>();
+        for (MaterialQuery.MaterialSnapshot material : materials) {
+            MaterialPriceMatchResponse matched = steelx
+                    ? matchOneNonBranded(material, quoteDate, quotePeriod, quotes, aliases)
+                    : matchOne(material, quoteDate, quotePeriod, indexedQuotes, aliases);
+            if (STATUS_MATCHED.equals(matched.status())) {
+                matchedCount++;
+            } else {
+                unmatchedMaterials.add(new UnmatchedMaterialItem(
+                        material.materialCode(),
+                        material.brand(),
+                        material.category(),
+                        material.material(),
+                        material.spec(),
+                        material.length(),
+                        diagnoseUnmatchedReason(material, quotes, steelx, aliases)));
+            }
+        }
+
+        List<UnmatchedQuoteValue> unmatchedQuoteValues = collectUnmatchedQuoteValues(quotes, materials, steelx, aliases);
+        return new MarketReconciliationResponse(
+                quoteDate,
+                quotePeriod,
+                effectiveSource,
+                market,
+                quotes.size(),
+                materials.size(),
+                matchedCount,
+                unmatchedMaterials.size(),
+                buildQuoteOptions(quotes),
+                systemOptions,
+                unmatchedQuoteValues,
+                unmatchedMaterials);
+    }
+
+    private AliasContext loadAliasContext(boolean steelx) {
+        Map<String, String> tableCategoryMap = loadTableAliasMap(ValueAliasDimension.CATEGORY);
+        Map<String, String> effectiveBreedMap = mergeAliasMap(properties.getMatch().getBreedMap(), tableCategoryMap);
+        Map<String, String> tableBrandMap = steelx ? Map.of() : loadTableAliasMap(ValueAliasDimension.BRAND);
+        Map<String, String> effectiveBrandMap = steelx
+                ? Map.of()
+                : mergeAliasMap(properties.getMatch().getBrandAlias(), tableBrandMap);
+        Map<String, String> tableMaterialMap = loadTableAliasMap(ValueAliasDimension.MATERIAL);
+        Map<String, String> tableLengthMap = loadTableAliasMap(ValueAliasDimension.LENGTH);
+        return new AliasContext(
+                tableCategoryMap,
+                effectiveBreedMap,
+                tableBrandMap,
+                effectiveBrandMap,
+                tableMaterialMap,
+                tableLengthMap);
     }
 
     /**
@@ -154,26 +254,27 @@ public class SteelQuoteMatchService {
     private MaterialPriceMatchResponse matchOneNonBranded(MaterialQuery.MaterialSnapshot material,
                                                           LocalDate quoteDate, String quotePeriod,
                                                           List<SteelQuote> quotes,
-                                                          Map<String, String> effectiveBreedMap) {
+                                                          AliasContext aliases) {
         String materialName = material.material();
-        if (properties.getMatch().getIgnoredMaterials().contains(materialName)) {
+        if (isIgnoredMaterial(materialName, aliases)) {
             return noPrice(material, quoteDate, quotePeriod);
         }
         String category = material.category();
-        String breed = effectiveBreedMap.getOrDefault(category, category);
         Integer erpSpec = parseSpec(material.spec());
         if (erpSpec == null) {
             return noPrice(material, quoteDate, quotePeriod);
         }
-        String erpLength = normalizeLength(material.length());
+        String erpLength = normalizeLength(resolveAlias(material.length(), aliases.tableLengthMap()));
         List<SteelQuote> candidates = new ArrayList<>();
         for (SteelQuote quote : quotes) {
-            if (!breed.equals(quote.getBreed()) || !materialName.equals(quote.getMaterial())
+            if (!matchesValue(category, quote.getBreed(), aliases.tableCategoryMap(), aliases.effectiveBreedMap())
+                    || !matchesValue(materialName, quote.getMaterial(),
+                            aliases.tableMaterialMap(), aliases.tableMaterialMap())
                     || !specCovers(quote.getSpec(), erpSpec)) {
                 continue;
             }
-            String quoteLength = normalizeLength(quote.getRemark());
-            if (!java.util.Objects.equals(quoteLength, erpLength)) {
+            String quoteLength = normalizeLength(resolveAlias(quote.getRemark(), aliases.tableLengthMap()));
+            if (!Objects.equals(quoteLength, erpLength)) {
                 continue;
             }
             candidates.add(quote);
@@ -209,31 +310,25 @@ public class SteelQuoteMatchService {
 
     private MaterialPriceMatchResponse matchOne(MaterialQuery.MaterialSnapshot material, LocalDate quoteDate,
                                                 String quotePeriod, Map<QuoteKey, SteelQuote> index,
-                                                Map<String, String> tableBrandMap,
-                                                Map<String, String> effectiveBrandMap,
-                                                Map<String, String> effectiveBreedMap) {
+                                                AliasContext aliases) {
         String materialName = material.material();
-        if (properties.getMatch().getIgnoredMaterials().contains(materialName)) {
+        if (isIgnoredMaterial(materialName, aliases)) {
             return noPrice(material, quoteDate, quotePeriod);
         }
         String brand = material.brand();
-        String alias = effectiveBrandMap.getOrDefault(brand, brand);
-        // 仅当表内未对该品牌显式指定正向映射时，容错兼容「网价钢厂名 → 系统品牌简称」的反向 1:1 录入（如 今胜中杭 → 中杭）
-        boolean allowReverseTableMatch = brand != null && !tableBrandMap.containsKey(brand);
         String category = material.category();
-        String breed = effectiveBreedMap.getOrDefault(category, category);
         Integer erpSpec = parseSpec(material.spec());
         if (erpSpec == null) {
             return noPrice(material, quoteDate, quotePeriod);
         }
         List<SteelQuote> candidates = new ArrayList<>();
         for (SteelQuote quote : index.values()) {
-            boolean factoryMatched = (alias != null && alias.equals(quote.getFactory()))
-                    || (allowReverseTableMatch
-                            && quote.getFactory() != null
-                            && brand.equals(tableBrandMap.get(quote.getFactory())));
-            if (factoryMatched && breed.equals(quote.getBreed())
-                    && materialName.equals(quote.getMaterial()) && specCovers(quote.getSpec(), erpSpec)) {
+            if (matchesValue(brand, quote.getFactory(), aliases.tableBrandMap(), aliases.effectiveBrandMap())
+                    && matchesValue(category, quote.getBreed(),
+                            aliases.tableCategoryMap(), aliases.effectiveBreedMap())
+                    && matchesValue(materialName, quote.getMaterial(),
+                            aliases.tableMaterialMap(), aliases.tableMaterialMap())
+                    && specCovers(quote.getSpec(), erpSpec)) {
                 candidates.add(quote);
             }
         }
@@ -255,12 +350,49 @@ public class SteelQuoteMatchService {
         Optional<BigDecimal> singleOverride = singleSpecPrice(selected.getRemark(), erpSpec);
         BigDecimal basePrice = singleOverride.orElseGet(selected::getPrice);
         boolean single = singleOverride.isPresent();
-        BigDecimal price = applyLengthPremium(basePrice, material.length());
-        String priceType = resolvePriceType(material.length(), single);
+        String resolvedLength = resolveAlias(material.length(), aliases.tableLengthMap());
+        BigDecimal price = applyLengthPremium(basePrice, resolvedLength);
+        String priceType = resolvePriceType(material.length(), resolvedLength, single);
         return new MaterialPriceMatchResponse(material.id(), material.materialCode(), brand, materialName, category,
                 material.spec(), material.length(), STATUS_MATCHED, selected.getFactory(), selected.getSpec(),
                 single, basePrice, price, priceType, selected.getChangeVal(),
                 selected.getRemark(), quoteDate, quotePeriod);
+    }
+
+    private boolean isIgnoredMaterial(String materialName, AliasContext aliases) {
+        if (materialName == null) {
+            return false;
+        }
+        List<String> ignored = properties.getMatch().getIgnoredMaterials();
+        if (ignored.contains(materialName)) {
+            return true;
+        }
+        String mapped = aliases.tableMaterialMap().get(materialName);
+        return mapped != null && ignored.contains(mapped);
+    }
+
+    private static String resolveAlias(String raw, Map<String, String> aliasMap) {
+        if (raw == null || aliasMap == null || aliasMap.isEmpty()) {
+            return raw;
+        }
+        return aliasMap.getOrDefault(raw, raw);
+    }
+
+    /**
+     * 统一值匹配：正向查合并表（表内优先于内置），若表内未对该源值显式配置正向规则，
+     * 容错兼容「网价名称 → 系统名称」的反向 1:1 录入。
+     */
+    private static boolean matchesValue(String systemValue, String quoteValue,
+                                        Map<String, String> tableMap, Map<String, String> effectiveMap) {
+        if (systemValue == null || quoteValue == null) {
+            return false;
+        }
+        String target = effectiveMap.getOrDefault(systemValue, systemValue);
+        if (target.equals(quoteValue)) {
+            return true;
+        }
+        boolean allowReverse = !tableMap.containsKey(systemValue);
+        return allowReverse && systemValue.equals(tableMap.get(quoteValue));
     }
 
     private MaterialPriceMatchResponse noPrice(MaterialQuery.MaterialSnapshot material, LocalDate quoteDate,
@@ -342,10 +474,163 @@ public class SteelQuoteMatchService {
         return null;
     }
 
-    private String resolvePriceType(String length, boolean single) {
-        Integer premium = resolveLengthPremium(length);
-        String base = premium != null && premium != 0 ? length + "(+" + premium + ")" : "基准价";
+    private String resolvePriceType(String rawLength, String resolvedLength, boolean single) {
+        Integer premium = resolveLengthPremium(resolvedLength);
+        String labelLength = resolvedLength != null ? resolvedLength : rawLength;
+        String base = premium != null && premium != 0 ? labelLength + "(+" + premium + ")" : "基准价";
         return single ? base + "/单规格价" : base;
+    }
+
+    private static SystemSideOptions buildSystemOptions(List<MaterialQuery.MaterialSnapshot> materials) {
+        Set<String> brands = new LinkedHashSet<>();
+        Set<String> categories = new LinkedHashSet<>();
+        Set<String> materialGrades = new LinkedHashSet<>();
+        Set<String> lengths = new LinkedHashSet<>();
+        for (MaterialQuery.MaterialSnapshot item : materials) {
+            addNonBlank(brands, item.brand());
+            addNonBlank(categories, item.category());
+            addNonBlank(materialGrades, item.material());
+            addNonBlank(lengths, item.length());
+        }
+        return new SystemSideOptions(
+                sortedList(brands),
+                sortedList(categories),
+                sortedList(materialGrades),
+                sortedList(lengths));
+    }
+
+    private static QuoteSideOptions buildQuoteOptions(List<SteelQuote> quotes) {
+        Set<String> factories = new LinkedHashSet<>();
+        Set<String> breeds = new LinkedHashSet<>();
+        Set<String> materials = new LinkedHashSet<>();
+        Set<String> specs = new LinkedHashSet<>();
+        for (SteelQuote quote : quotes) {
+            addNonBlank(factories, quote.getFactory());
+            addNonBlank(breeds, quote.getBreed());
+            addNonBlank(materials, quote.getMaterial());
+            addNonBlank(specs, quote.getSpec());
+        }
+        return new QuoteSideOptions(
+                sortedList(factories),
+                sortedList(breeds),
+                sortedList(materials),
+                sortedList(specs));
+    }
+
+    private static List<UnmatchedQuoteValue> collectUnmatchedQuoteValues(
+            List<SteelQuote> quotes,
+            List<MaterialQuery.MaterialSnapshot> materials,
+            boolean steelx,
+            AliasContext aliases) {
+        Set<String> systemBrands = new LinkedHashSet<>();
+        Set<String> systemCategories = new LinkedHashSet<>();
+        Set<String> systemMaterials = new LinkedHashSet<>();
+        for (MaterialQuery.MaterialSnapshot item : materials) {
+            addNonBlank(systemBrands, item.brand());
+            addNonBlank(systemCategories, item.category());
+            addNonBlank(systemMaterials, item.material());
+        }
+        Set<String> mappedFactories = collectKnownTargets(
+                systemBrands, aliases.tableBrandMap(), aliases.effectiveBrandMap());
+        Set<String> mappedBreeds = collectKnownTargets(
+                systemCategories, aliases.tableCategoryMap(), aliases.effectiveBreedMap());
+        Set<String> mappedMaterials = collectKnownTargets(
+                systemMaterials, aliases.tableMaterialMap(), aliases.tableMaterialMap());
+
+        Map<String, QuoteValueAccumulator> unmatched = new LinkedHashMap<>();
+        for (SteelQuote quote : quotes) {
+            if (!steelx && isNonBlank(quote.getFactory())
+                    && !systemBrands.contains(quote.getFactory())
+                    && !mappedFactories.contains(quote.getFactory())) {
+                accumulateUnmatched(unmatched, ValueAliasDimension.BRAND.name(), quote.getFactory(), quote);
+            }
+            if (isNonBlank(quote.getBreed())
+                    && !systemCategories.contains(quote.getBreed())
+                    && !mappedBreeds.contains(quote.getBreed())) {
+                accumulateUnmatched(unmatched, ValueAliasDimension.CATEGORY.name(), quote.getBreed(), quote);
+            }
+            if (isNonBlank(quote.getMaterial())
+                    && !systemMaterials.contains(quote.getMaterial())
+                    && !mappedMaterials.contains(quote.getMaterial())) {
+                accumulateUnmatched(unmatched, ValueAliasDimension.MATERIAL.name(), quote.getMaterial(), quote);
+            }
+        }
+        return unmatched.values().stream()
+                .map(QuoteValueAccumulator::toResponse)
+                .toList();
+    }
+
+    private static Set<String> collectKnownTargets(
+            Set<String> systemValues,
+            Map<String, String> tableMap,
+            Map<String, String> effectiveMap) {
+        Set<String> targets = new LinkedHashSet<>();
+        for (String value : systemValues) {
+            String mapped = effectiveMap.get(value);
+            if (isNonBlank(mapped)) {
+                targets.add(mapped);
+            }
+        }
+        for (Map.Entry<String, String> entry : tableMap.entrySet()) {
+            if (systemValues.contains(entry.getValue()) && isNonBlank(entry.getKey())) {
+                targets.add(entry.getKey());
+            }
+        }
+        return targets;
+    }
+
+    private static void accumulateUnmatched(
+            Map<String, QuoteValueAccumulator> unmatched,
+            String dimension,
+            String quoteValue,
+            SteelQuote sample) {
+        String key = dimension + "|" + quoteValue;
+        unmatched.computeIfAbsent(key, ignored -> new QuoteValueAccumulator(dimension, quoteValue, sample))
+                .increment();
+    }
+
+    private String diagnoseUnmatchedReason(
+            MaterialQuery.MaterialSnapshot material,
+            List<SteelQuote> quotes,
+            boolean steelx,
+            AliasContext aliases) {
+        if (isIgnoredMaterial(material.material(), aliases)) {
+            return "材质在忽略列表中";
+        }
+        Integer erpSpec = parseSpec(material.spec());
+        if (erpSpec == null) {
+            return "商品规格无法解析";
+        }
+        boolean brandOk = steelx || quotes.stream().anyMatch(quote -> matchesValue(
+                material.brand(), quote.getFactory(), aliases.tableBrandMap(), aliases.effectiveBrandMap()));
+        if (!brandOk) {
+            return "网价中无对应钢厂（可维护品牌值映射）";
+        }
+        boolean breedOk = quotes.stream().anyMatch(quote -> matchesValue(
+                material.category(), quote.getBreed(), aliases.tableCategoryMap(), aliases.effectiveBreedMap()));
+        if (!breedOk) {
+            return "网价中无对应品名（可维护类别值映射）";
+        }
+        boolean materialOk = quotes.stream().anyMatch(quote -> matchesValue(
+                material.material(), quote.getMaterial(), aliases.tableMaterialMap(), aliases.tableMaterialMap()));
+        if (!materialOk) {
+            return "网价中无对应材质（可维护材质值映射）";
+        }
+        return "该钢厂当日网价未发布该规格";
+    }
+
+    private static void addNonBlank(Set<String> target, String value) {
+        if (isNonBlank(value)) {
+            target.add(value.trim());
+        }
+    }
+
+    private static boolean isNonBlank(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private static List<String> sortedList(Set<String> values) {
+        return values.stream().sorted().toList();
     }
 
     private static Integer parseSpec(String spec) {
@@ -360,5 +645,48 @@ public class SteelQuoteMatchService {
     }
 
     private record QuoteKey(String factory, String breed, String material, String spec) {
+    }
+
+    private record AliasContext(
+            Map<String, String> tableCategoryMap,
+            Map<String, String> effectiveBreedMap,
+            Map<String, String> tableBrandMap,
+            Map<String, String> effectiveBrandMap,
+            Map<String, String> tableMaterialMap,
+            Map<String, String> tableLengthMap) {
+    }
+
+    private static final class QuoteValueAccumulator {
+        private final String dimension;
+        private final String quoteValue;
+        private final String sampleFactory;
+        private final String sampleBreed;
+        private final String sampleMaterial;
+        private final String sampleSpec;
+        private int count;
+
+        private QuoteValueAccumulator(String dimension, String quoteValue, SteelQuote sample) {
+            this.dimension = dimension;
+            this.quoteValue = quoteValue;
+            this.sampleFactory = sample.getFactory();
+            this.sampleBreed = sample.getBreed();
+            this.sampleMaterial = sample.getMaterial();
+            this.sampleSpec = sample.getSpec();
+        }
+
+        private void increment() {
+            count++;
+        }
+
+        private UnmatchedQuoteValue toResponse() {
+            return new UnmatchedQuoteValue(
+                    dimension,
+                    quoteValue,
+                    count,
+                    sampleFactory,
+                    sampleBreed,
+                    sampleMaterial,
+                    sampleSpec);
+        }
     }
 }

@@ -478,4 +478,59 @@ class SteelQuoteMatchServiceTest {
         assertThat(rows.get(0).price()).isEqualByComparingTo("3580");
         assertThat(rows.get(1).status()).isEqualTo("无网价");
     }
+
+    @Test
+    void match_supportsMaterialAndLengthValueAliases() {
+        stubLatestArticle();
+        when(quoteRepository.findBySourceAndMarketAndQuoteDateAndPeriodAndDeletedFlagFalse(
+                        "MYSTEEL", "杭州", QUOTE_DATE, "下午"))
+                .thenReturn(List.of(quote("中天", "高线", "HPB300", "Φ8", "3380", "")));
+        when(materialQuery.findActiveProducts()).thenReturn(List.of(
+                material(1L, "M001", "中天", "盘圆", "线材", "8", "定尺12")));
+
+        ValueAliasQuery lookup = mock(ValueAliasQuery.class);
+        lenient().when(lookup.mapping(ValueAliasDimension.CATEGORY)).thenReturn(Map.of("线材", "高线"));
+        lenient().when(lookup.mapping(ValueAliasDimension.BRAND)).thenReturn(Map.of());
+        lenient().when(lookup.mapping(ValueAliasDimension.MATERIAL)).thenReturn(Map.of("盘圆", "HPB300"));
+        lenient().when(lookup.mapping(ValueAliasDimension.LENGTH)).thenReturn(Map.of("定尺12", "12米"));
+
+        SteelQuoteMatchService matchService = new SteelQuoteMatchService(
+                quoteRepository, articleRepository, materialQuery, new MysteelProperties(), lookup,
+                emptyLengthPremiumService());
+
+        MaterialPriceMatchResponse row = matchService.match(QUOTE_DATE, "下午").get(0);
+
+        assertThat(row.status()).isEqualTo("匹配");
+        assertThat(row.basePrice()).isEqualByComparingTo("3380");
+        assertThat(row.price()).isEqualByComparingTo("3410");
+        assertThat(row.priceType()).isEqualTo("12米(+30)");
+    }
+
+    @Test
+    void reconcile_discoversNewQuoteNamesAndDiagnosesUnmatchedMaterials() {
+        stubLatestArticle();
+        when(quoteRepository.findBySourceAndMarketAndQuoteDateAndPeriodAndDeletedFlagFalse(
+                        "MYSTEEL", "杭州", QUOTE_DATE, "下午"))
+                .thenReturn(List.of(
+                        quote("今胜中杭", "螺纹钢", "HRB400E", "Φ16-25", "3120", ""),
+                        quote("新锐钢厂", "抗震盘螺", "HRB400E", "Φ8", "3350", "")));
+        when(materialQuery.findActiveProducts()).thenReturn(List.of(
+                material(1L, "M001", "中杭", "HRB400E", "直条", "18", "9米"),
+                material(2L, "M002", "未映射品牌", "HRB400E", "直条", "18", "9米")));
+
+        var report = service().reconcile(QUOTE_DATE, "下午", "MYSTEEL", null);
+
+        assertThat(report.totalQuotes()).isEqualTo(2);
+        assertThat(report.totalMaterials()).isEqualTo(2);
+        assertThat(report.matchedMaterials()).isEqualTo(1);
+        assertThat(report.unmatchedMaterials()).isEqualTo(1);
+        assertThat(report.quoteOptions().factories()).containsExactly("今胜中杭", "新锐钢厂");
+        assertThat(report.systemOptions().brands()).containsExactly("中杭", "未映射品牌");
+        assertThat(report.unmatchedQuoteValues())
+                .extracting(v -> v.dimension() + ":" + v.quoteValue())
+                .containsExactlyInAnyOrder("BRAND:新锐钢厂", "CATEGORY:抗震盘螺");
+        assertThat(report.unmatchedMaterialItems()).hasSize(1);
+        assertThat(report.unmatchedMaterialItems().get(0).brand()).isEqualTo("未映射品牌");
+        assertThat(report.unmatchedMaterialItems().get(0).reason()).contains("钢厂");
+    }
 }
