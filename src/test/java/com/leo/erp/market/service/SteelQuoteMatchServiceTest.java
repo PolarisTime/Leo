@@ -127,6 +127,117 @@ class SteelQuoteMatchServiceTest {
     }
 
     @Test
+    void match_mapsZhonghangAndFuxinAliasesToMysteelFactories() {
+        stubLatestArticle();
+        when(quoteRepository.findBySourceAndMarketAndQuoteDateAndPeriodAndDeletedFlagFalse(
+                        "MYSTEEL", "杭州", QUOTE_DATE, "下午"))
+                .thenReturn(List.of(
+                        quote("今胜中杭", "螺纹钢", "HRB400E", "Φ16-25", "3120", ""),
+                        quote("安徽富鑫", "螺纹钢", "HRB400E", "Φ16-25", "3090", "")));
+        when(materialQuery.findActiveProducts()).thenReturn(List.of(
+                material(1L, "M001", "中杭", "HRB400E", "直条", "18", "9米"),
+                material(2L, "M002", "铜陵富鑫", "HRB400E", "直条", "18", "9米"),
+                material(3L, "M003", "芜湖富鑫", "HRB400E", "直条", "18", "12米")));
+
+        List<MaterialPriceMatchResponse> rows = service().match(QUOTE_DATE, "下午");
+
+        assertThat(rows).hasSize(3);
+        assertThat(rows.get(0).status()).isEqualTo("匹配");
+        assertThat(rows.get(0).brand()).isEqualTo("中杭");
+        assertThat(rows.get(0).factory()).isEqualTo("今胜中杭");
+        assertThat(rows.get(0).basePrice()).isEqualByComparingTo("3120");
+        assertThat(rows.get(1).status()).isEqualTo("匹配");
+        assertThat(rows.get(1).brand()).isEqualTo("铜陵富鑫");
+        assertThat(rows.get(1).factory()).isEqualTo("安徽富鑫");
+        assertThat(rows.get(1).basePrice()).isEqualByComparingTo("3090");
+        assertThat(rows.get(2).status()).isEqualTo("匹配");
+        assertThat(rows.get(2).brand()).isEqualTo("芜湖富鑫");
+        assertThat(rows.get(2).factory()).isEqualTo("安徽富鑫");
+        assertThat(rows.get(2).basePrice()).isEqualByComparingTo("3090");
+        assertThat(rows.get(2).price()).isEqualByComparingTo("3120");
+    }
+
+    @Test
+    void match_retainsBuiltInBrandAliasesWhenTableHasPartialEntries() {
+        // 回归：md_value_alias 仅新增了部分品牌映射时，不得把未入表的内置默认映射
+        // （如 中杭→今胜中杭、铜陵富鑫/芜湖富鑫→安徽富鑫）整表抹掉。
+        stubLatestArticle();
+        when(quoteRepository.findBySourceAndMarketAndQuoteDateAndPeriodAndDeletedFlagFalse(
+                        "MYSTEEL", "杭州", QUOTE_DATE, "下午"))
+                .thenReturn(List.of(
+                        quote("今胜中杭", "螺纹钢", "HRB400E", "Φ16-25", "3120", ""),
+                        quote("安徽富鑫", "螺纹钢", "HRB400E", "Φ16-25", "3090", ""),
+                        quote("江苏沙钢", "螺纹钢", "HRB400E", "Φ16-25", "3180", "")));
+        when(materialQuery.findActiveProducts()).thenReturn(List.of(
+                material(1L, "M001", "中杭", "HRB400E", "直条", "18", "9米"),
+                material(2L, "M002", "铜陵富鑫", "HRB400E", "直条", "18", "9米"),
+                material(3L, "M003", "芜湖富鑫", "HRB400E", "直条", "18", "9米"),
+                material(4L, "M004", "沙钢", "HRB400E", "直条", "18", "9米")));
+
+        ValueAliasQuery lookup = mock(ValueAliasQuery.class);
+        lenient().when(lookup.mapping(ValueAliasDimension.BRAND)).thenReturn(Map.of("沙钢", "江苏沙钢"));
+        lenient().when(lookup.mapping(ValueAliasDimension.CATEGORY)).thenReturn(Map.of("直条", "螺纹钢"));
+
+        SteelQuoteMatchService matchService = new SteelQuoteMatchService(
+                quoteRepository, articleRepository, materialQuery, new MysteelProperties(), lookup,
+                emptyLengthPremiumService());
+
+        List<MaterialPriceMatchResponse> rows = matchService.match(QUOTE_DATE, "下午");
+
+        assertThat(rows).allSatisfy(row -> assertThat(row.status()).isEqualTo("匹配"));
+        assertThat(rows).extracting(MaterialPriceMatchResponse::factory)
+                .containsExactly("今胜中杭", "安徽富鑫", "安徽富鑫", "江苏沙钢");
+    }
+
+    @Test
+    void match_toleratesReversedOneToOneBrandAliasInTable() {
+        // 回归：用户在值映射里反向录入「网价钢厂名 → 系统简称」（如 今胜中杭→中杭、江苏永钢→永钢）时，
+        // 既不破坏内置的 中杭/铜陵富鑫/芜湖富鑫 映射，也能让反向录入的 1:1 别名正常命中网价。
+        stubLatestArticle();
+        when(quoteRepository.findBySourceAndMarketAndQuoteDateAndPeriodAndDeletedFlagFalse(
+                        "MYSTEEL", "杭州", QUOTE_DATE, "下午"))
+                .thenReturn(List.of(
+                        quote("今胜中杭", "螺纹钢", "HRB400E", "Φ16-25", "3120", ""),
+                        quote("安徽富鑫", "螺纹钢", "HRB400E", "Φ16-25", "3090", ""),
+                        quote("江苏永钢", "螺纹钢", "HRB400E", "Φ16-25", "3160", "")));
+        when(materialQuery.findActiveProducts()).thenReturn(List.of(
+                material(1L, "M001", "中杭", "HRB400E", "直条", "18", "9米"),
+                material(2L, "M002", "铜陵富鑫", "HRB400E", "直条", "18", "9米"),
+                material(3L, "M003", "永钢", "HRB400E", "直条", "18", "9米")));
+
+        ValueAliasQuery lookup = mock(ValueAliasQuery.class);
+        lenient().when(lookup.mapping(ValueAliasDimension.BRAND))
+                .thenReturn(Map.of("今胜中杭", "中杭", "江苏永钢", "永钢"));
+        lenient().when(lookup.mapping(ValueAliasDimension.CATEGORY)).thenReturn(Map.of("直条", "螺纹钢"));
+
+        SteelQuoteMatchService matchService = new SteelQuoteMatchService(
+                quoteRepository, articleRepository, materialQuery, new MysteelProperties(), lookup,
+                emptyLengthPremiumService());
+
+        List<MaterialPriceMatchResponse> rows = matchService.match(QUOTE_DATE, "下午");
+
+        assertThat(rows).allSatisfy(row -> assertThat(row.status()).isEqualTo("匹配"));
+        assertThat(rows).extracting(MaterialPriceMatchResponse::factory)
+                .containsExactly("今胜中杭", "安徽富鑫", "江苏永钢");
+    }
+
+    @Test
+    void match_fallsBackToArticlePeriodWhenPeriodIsBlank() {
+        stubLatestArticle();
+        when(quoteRepository.findBySourceAndMarketAndQuoteDateAndPeriodAndDeletedFlagFalse(
+                        "MYSTEEL", "杭州", QUOTE_DATE, "下午"))
+                .thenReturn(List.of(quote("今胜中杭", "螺纹钢", "HRB400E", "Φ16-25", "3120", "")));
+        when(materialQuery.findActiveProducts()).thenReturn(List.of(
+                material(1L, "M001", "中杭", "HRB400E", "直条", "18", "9米")));
+
+        MaterialPriceMatchResponse row = service().match(QUOTE_DATE, "   ").get(0);
+
+        assertThat(row.status()).isEqualTo("匹配");
+        assertThat(row.period()).isEqualTo("下午");
+        assertThat(row.basePrice()).isEqualByComparingTo("3120");
+    }
+
+    @Test
     void match_prefersExactSpecOverRange() {
         stubLatestArticle();
         when(quoteRepository.findBySourceAndMarketAndQuoteDateAndPeriodAndDeletedFlagFalse(

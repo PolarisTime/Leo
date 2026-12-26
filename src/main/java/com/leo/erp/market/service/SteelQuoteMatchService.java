@@ -68,15 +68,28 @@ public class SteelQuoteMatchService {
     }
 
     /**
-     * 归一化查表：优先采用 md_value_alias 里维护的规则；该维度表内无数据时回退到内置默认规则，
-     * 保证「表未初始化 / 迁移未执行」时行为与改造前完全一致。
+     * 归一化查表（按条合并）：以内置默认规则为底表，再用 {@code md_value_alias} 里维护的规则逐条覆盖/追加。
      *
-     * <p>映射以「同一含义多种写法」为界，不做跨语义合并，因此查不到时原样返回。</p>
+     * <p>为什么不能「表非空就整表放弃内置默认」：V171 仅初始化了类别映射，未把内置的 7 条品牌映射
+     * （如 {@code 中杭 → 今胜中杭}、{@code 铜陵富鑫 → 安徽富鑫}、{@code 芜湖富鑫 → 安徽富鑫}）写入表内；
+     * 一旦用户在「值映射」页新增任意 1 条品牌规则，旧逻辑 {@code mapping.isEmpty() ? fallback : mapping}
+     * 会瞬间把全部内置品牌映射抹掉，导致所有依赖别名的品牌网价全部空白。按条合并既保留了「表内优先于内置」，
+     * 又确保增量新增规则不会破坏既有默认映射。</p>
      */
-    private String resolveAlias(ValueAliasDimension dimension, String raw, Map<String, String> fallback) {
+    private static Map<String, String> mergeAliasMap(Map<String, String> fallback, Map<String, String> tableMapping) {
+        if (tableMapping == null || tableMapping.isEmpty()) {
+            return fallback;
+        }
+        Map<String, String> merged = new HashMap<>(fallback.size() + tableMapping.size());
+        merged.putAll(fallback);
+        merged.putAll(tableMapping);
+        return merged;
+    }
+
+    /** 读取指定维度的表内别名映射（空或 null 统一归一为空 Map）。 */
+    private Map<String, String> loadTableAliasMap(ValueAliasDimension dimension) {
         Map<String, String> mapping = valueAliasQuery.mapping(dimension);
-        Map<String, String> effective = mapping.isEmpty() ? fallback : mapping;
-        return effective.getOrDefault(raw, raw);
+        return mapping == null ? Map.of() : mapping;
     }
 
     /** 按日期+时段匹配全部实体商品(Mysteel 默认源); 未传日期/时段时取最新文章的日期与时段。 */
@@ -110,18 +123,26 @@ public class SteelQuoteMatchService {
         }
         SteelArticle article = latest.get();
         LocalDate quoteDate = article.getArticleDate();
-        String quotePeriod = period != null ? period : article.getPeriod();
+        String quotePeriod = (period != null && !period.isBlank()) ? period.trim() : article.getPeriod();
 
         List<SteelQuote> quotes = quoteRepository
                 .findBySourceAndMarketAndQuoteDateAndPeriodAndDeletedFlagFalse(
                         effectiveSource, market, quoteDate, quotePeriod);
         List<MaterialQuery.MaterialSnapshot> materials = materialQuery.findActiveProducts();
+        Map<String, String> effectiveBreedMap = mergeAliasMap(
+                properties.getMatch().getBreedMap(), loadTableAliasMap(ValueAliasDimension.CATEGORY));
+        Map<String, String> tableBrandMap = steelx ? Map.of() : loadTableAliasMap(ValueAliasDimension.BRAND);
+        Map<String, String> effectiveBrandMap = steelx
+                ? Map.of()
+                : mergeAliasMap(properties.getMatch().getBrandAlias(), tableBrandMap);
+        Map<QuoteKey, SteelQuote> indexedQuotes = steelx ? Map.of() : indexQuotes(quotes);
 
         List<MaterialPriceMatchResponse> rows = new ArrayList<>(materials.size());
         for (MaterialQuery.MaterialSnapshot material : materials) {
             rows.add(steelx
-                    ? matchOneNonBranded(material, quoteDate, quotePeriod, quotes)
-                    : matchOne(material, quoteDate, quotePeriod, indexQuotes(quotes)));
+                    ? matchOneNonBranded(material, quoteDate, quotePeriod, quotes, effectiveBreedMap)
+                    : matchOne(material, quoteDate, quotePeriod, indexedQuotes, tableBrandMap,
+                            effectiveBrandMap, effectiveBreedMap));
         }
         return rows;
     }
@@ -132,14 +153,14 @@ public class SteelQuoteMatchService {
      */
     private MaterialPriceMatchResponse matchOneNonBranded(MaterialQuery.MaterialSnapshot material,
                                                           LocalDate quoteDate, String quotePeriod,
-                                                          List<SteelQuote> quotes) {
+                                                          List<SteelQuote> quotes,
+                                                          Map<String, String> effectiveBreedMap) {
         String materialName = material.material();
         if (properties.getMatch().getIgnoredMaterials().contains(materialName)) {
             return noPrice(material, quoteDate, quotePeriod);
         }
         String category = material.category();
-        String breed = resolveAlias(ValueAliasDimension.CATEGORY, category,
-                properties.getMatch().getBreedMap());
+        String breed = effectiveBreedMap.getOrDefault(category, category);
         Integer erpSpec = parseSpec(material.spec());
         if (erpSpec == null) {
             return noPrice(material, quoteDate, quotePeriod);
@@ -187,24 +208,31 @@ public class SteelQuoteMatchService {
     }
 
     private MaterialPriceMatchResponse matchOne(MaterialQuery.MaterialSnapshot material, LocalDate quoteDate,
-                                                String quotePeriod, Map<QuoteKey, SteelQuote> index) {
+                                                String quotePeriod, Map<QuoteKey, SteelQuote> index,
+                                                Map<String, String> tableBrandMap,
+                                                Map<String, String> effectiveBrandMap,
+                                                Map<String, String> effectiveBreedMap) {
         String materialName = material.material();
         if (properties.getMatch().getIgnoredMaterials().contains(materialName)) {
             return noPrice(material, quoteDate, quotePeriod);
         }
         String brand = material.brand();
-        String alias = resolveAlias(ValueAliasDimension.BRAND, brand,
-                properties.getMatch().getBrandAlias());
+        String alias = effectiveBrandMap.getOrDefault(brand, brand);
+        // 仅当表内未对该品牌显式指定正向映射时，容错兼容「网价钢厂名 → 系统品牌简称」的反向 1:1 录入（如 今胜中杭 → 中杭）
+        boolean allowReverseTableMatch = brand != null && !tableBrandMap.containsKey(brand);
         String category = material.category();
-        String breed = resolveAlias(ValueAliasDimension.CATEGORY, category,
-                properties.getMatch().getBreedMap());
+        String breed = effectiveBreedMap.getOrDefault(category, category);
         Integer erpSpec = parseSpec(material.spec());
         if (erpSpec == null) {
             return noPrice(material, quoteDate, quotePeriod);
         }
         List<SteelQuote> candidates = new ArrayList<>();
         for (SteelQuote quote : index.values()) {
-            if (alias.equals(quote.getFactory()) && breed.equals(quote.getBreed())
+            boolean factoryMatched = (alias != null && alias.equals(quote.getFactory()))
+                    || (allowReverseTableMatch
+                            && quote.getFactory() != null
+                            && brand.equals(tableBrandMap.get(quote.getFactory())));
+            if (factoryMatched && breed.equals(quote.getBreed())
                     && materialName.equals(quote.getMaterial()) && specCovers(quote.getSpec(), erpSpec)) {
                 candidates.add(quote);
             }

@@ -68,10 +68,16 @@ public class SteelArticleQueryService {
         if (to.isBefore(from)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "to 不能早于 from");
         }
+        String effectiveSource = normalizeFilter(source);
+        // MYSTEEL 仅维护单一配置市场(默认杭州)，与 SteelQuoteMatchService / PricingQuoteResolver 保持唯一口径：
+        // 忽略项目上可能残留的非杭州地区值，避免日历返回空集导致报单比价无法选出可用时段。
+        String effectiveMarket = SteelQuoteStore.SOURCE_MYSTEEL.equalsIgnoreCase(effectiveSource)
+                ? null
+                : normalizeFilter(market);
         Map<LocalDate, List<String>> periodsByDate = new LinkedHashMap<>();
         Map<LocalDate, Map<String, Integer>> rowsByDate = new HashMap<>();
         for (Object[] aggregate : quoteRepository.countQuotesByDateAndPeriod(
-                from, to, normalizeFilter(source), normalizeFilter(market))) {
+                from, to, effectiveSource, effectiveMarket)) {
             LocalDate quoteDate = (LocalDate) aggregate[0];
             String period = (String) aggregate[1];
             long rows = aggregate[2] == null ? 0L : ((Number) aggregate[2]).longValue();
@@ -96,7 +102,7 @@ public class SteelArticleQueryService {
         }
         // 追加交易日例外: 节假日显示「休市」、调休上班的周六日显示「缺失(可同步)」。
         // 有行情的日期不会重复出现 —— 有行情时 periods 非空, 这里直接跳过。
-        appendTradingDayOverrides(result, periodsByDate, from, to, source, market);
+        appendTradingDayOverrides(result, periodsByDate, from, to, effectiveSource, effectiveMarket);
         result.sort(Comparator.comparing(SteelQuoteCalendarResponse::quoteDate));
         return result;
     }
@@ -115,8 +121,7 @@ public class SteelArticleQueryService {
     private void appendTradingDayOverrides(List<SteelQuoteCalendarResponse> result,
                                            Map<LocalDate, List<String>> periodsByDate,
                                            LocalDate from, LocalDate to, String source, String market) {
-        for (SteelQuoteClosedDay closedDay : closedDayService.closedDays(
-                normalizeFilter(source), normalizeFilter(market), from, to)) {
+        for (SteelQuoteClosedDay closedDay : closedDayService.closedDays(source, market, from, to)) {
             if (periodsByDate.containsKey(closedDay.getQuoteDate())) {
                 continue;
             }

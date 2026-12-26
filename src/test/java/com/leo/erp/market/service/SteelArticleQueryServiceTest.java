@@ -133,6 +133,20 @@ class SteelArticleQueryServiceTest {
     }
 
     @Test
+    void calendar_mysteel忽略传入地区过滤与行情匹配口径一致() {
+        LocalDate day = LocalDate.of(2026, 9, 10);
+        when(quoteRepository.countQuotesByDateAndPeriod(day, day, "MYSTEEL", null))
+                .thenReturn(List.<Object[]>of(aggregate(day, "上午", 540)));
+
+        List<SteelQuoteCalendarResponse> result = service.calendar(day, day, "MYSTEEL", "宁波");
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).periodRows()).containsEntry("上午", 540);
+        verify(quoteRepository).countQuotesByDateAndPeriod(day, day, "MYSTEEL", null);
+        verify(closedDayService).closedDays("MYSTEEL", null, day, day);
+    }
+
+    @Test
     void calendar_空白与首尾空格的过滤条件视为未提供() {
         LocalDate day = LocalDate.of(2026, 9, 10);
         when(quoteRepository.countQuotesByDateAndPeriod(day, day, null, null))
