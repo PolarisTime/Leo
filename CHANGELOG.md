@@ -1,3 +1,20 @@
+# [19.8.0](https://github.com/PolarisTime/Leo/compare/v19.7.1...v19.8.0) (2026-12-26)
+
+
+### Bug Fixes
+
+* **collab:** 提升协作边车连接上限并修复单字段与空缺货同步 ([efb10dc](https://github.com/PolarisTime/Leo/commit/efb10dc879783114b72f06c6262de13542cd7867))
+* **market:** 兼容我的钢铁网缺时间与变体标题文章抓取与解析 ([069e2f8](https://github.com/PolarisTime/Leo/commit/069e2f89dbb30d02a5227bea18d338b3f6e781c9))
+* **market:** 合并内置与表内品牌值映射、补齐默认品牌种子并对齐Mysteel日历口径 ([1aabdf9](https://github.com/PolarisTime/Leo/commit/1aabdf9deaa268e2e378ed8ca0880380cb15f104))
+
+
+### Features
+
+* **market:** 完善供应商最低价过滤规则、同价列表、三态缺货与跨品类基价规则 ([a1cb78e](https://github.com/PolarisTime/Leo/commit/a1cb78e29b2b71faaa07fe5d1fe37aec4648fd39))
+* **market:** 我的钢铁网行情抓取升级为四层防线（列表脱敏、内容验真、定时自愈与链接直导） ([ccb945d](https://github.com/PolarisTime/Leo/commit/ccb945de27fa4d39108cdbf7995bf00a8256a0f6))
+* **quotation:** 报单比价支持已开货吨数标记及全链路协作持久化 ([7daaebc](https://github.com/PolarisTime/Leo/commit/7daaebcb4921043058caafe8fc391919eae1ba50))
+* **quotation:** 锁定单据固化运费快照并补齐排序锁态校验 ([dcf965c](https://github.com/PolarisTime/Leo/commit/dcf965c419e5291ffb68f03b6d3737d9f75a486c))
+
 ## [19.7.1](https://github.com/PolarisTime/Leo/compare/v19.7.0...v19.7.1) (2026-12-25)
 
 
