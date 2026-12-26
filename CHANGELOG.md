@@ -1,3 +1,11 @@
+# [19.9.0](https://github.com/PolarisTime/Leo/compare/v19.8.0...v19.9.0) (2026-12-26)
+
+
+### Features
+
+* **market:** 打通全四维值映射并新增网价差异对账与新名称发现接口 ([fdc2494](https://github.com/PolarisTime/Leo/commit/fdc249447aa1423d9e4941960e317d361b3c3d0c))
+* **print:** 打印渲染与套打导出支持按行指定本次打印件数（itemQuantitiesByItemId） ([94e67d6](https://github.com/PolarisTime/Leo/commit/94e67d6b0d0b4ff28591bd1b6765fc1b7d6e45d1))
+
 # [19.8.0](https://github.com/PolarisTime/Leo/compare/v19.7.1...v19.8.0) (2026-12-26)
 
 
