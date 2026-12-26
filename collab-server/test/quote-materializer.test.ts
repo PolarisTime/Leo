@@ -497,4 +497,60 @@ describe('报单比价物化器：reloadBaseline 双向同步与锁校验', () =
     assert.equal(store.getQuoteItem(ITEM_A)?.openedTon, null)
     materializer.dispose()
   })
+
+  it('未播种行单字段编辑（只写 openedTon）：不得抹掉同行 ton/remark，且补齐回 Y.Doc', async () => {
+    const store = seedStore()
+    const materializer = createMaterializer(store)
+    const doc = makeDoc()
+    // 故意跳过 syncOnLoad 播种，模拟房间内尚未播种 ITEM_A 时直接只改 openedTon
+    doc.transact(() => {
+      itemMap(doc, ITEM_A).set('openedTon', 4.5)
+    }, 'user-edit')
+
+    await materializer.observe(ROOM, doc, '9001')
+    const result = await materializer.flushRoom(ROOM)
+
+    assert.equal(result?.updated, 1)
+    // SQL 保留 ton=10 与 remark='原备注'，仅更新 openedTon=4.5
+    assert.equal(store.getQuoteItem(ITEM_A)?.ton, 10)
+    assert.equal(store.getQuoteItem(ITEM_A)?.openedTon, 4.5)
+    assert.equal(store.getQuoteItem(ITEM_A)?.remark, '原备注')
+    // Y.Doc 同步补齐兄弟字段，前端回读不会将 ton/remark 覆盖为 undefined
+    assert.equal(itemMap(doc, ITEM_A).get('ton'), 10)
+    assert.equal(itemMap(doc, ITEM_A).get('openedTon'), 4.5)
+    assert.equal(itemMap(doc, ITEM_A).get('remark'), '原备注')
+    materializer.dispose()
+  })
+
+  it('REST 新增行前客户端抢先只写单字段：reloadBaseline 补齐兄弟字段且保留客户端编辑', async () => {
+    const store = seedStore()
+    const materializer = createMaterializer(store)
+    const doc = makeDoc()
+    await materializer.syncOnLoad(ROOM, doc)
+
+    // REST 新增 ITEM_C(ton=30, remark='REST备注')
+    store.quoteItems.set(ITEM_C, {
+      itemId: ITEM_C,
+      sheetId: SHEET_ID,
+      lineNo: 3,
+      ton: 30,
+      openedTon: null,
+      remark: 'REST备注',
+    })
+    // 通知到达前客户端先在 Y.Doc 为 ITEM_C 只写了 openedTon=6
+    doc.transact(() => {
+      itemMap(doc, ITEM_C).set('openedTon', 6)
+    }, 'user-edit')
+
+    await materializer.reloadBaseline(ROOM, doc)
+
+    assert.equal(itemMap(doc, ITEM_C).get('ton'), 30)
+    assert.equal(itemMap(doc, ITEM_C).get('openedTon'), 6)
+    assert.equal(itemMap(doc, ITEM_C).get('remark'), 'REST备注')
+    await materializer.flushRoom(ROOM)
+    assert.equal(store.getQuoteItem(ITEM_C)?.ton, 30)
+    assert.equal(store.getQuoteItem(ITEM_C)?.openedTon, 6)
+    assert.equal(store.getQuoteItem(ITEM_C)?.remark, 'REST备注')
+    materializer.dispose()
+  })
 })

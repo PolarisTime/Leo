@@ -63,7 +63,7 @@ export interface CollabServerHandle {
 }
 
 /**
- * 单用户连接数限制器（设计文档 §7.2：每用户 ≤ 5 连接）。
+ * 单用户连接数限制器（默认每用户 ≤ 32 连接，适配多品牌供应商价格表并发房间）。
  *
  * <p>按 socketId 去重：一个 WebSocket 可能开多个文档（多标签页/多表），
  * 那是同一条连接，不该重复计数。</p>
@@ -244,10 +244,10 @@ export function createCollabServer(
   const extensions: Extension[] = [
     database,
     new Throttle({
-      // 单 IP 每分钟 60 次连接尝试，超限封 5 分钟：够正常重连，也挡得住脚本刷。
-      throttle: 60,
+      // 单 IP 每分钟连接尝试上限（默认 240，适配多品牌供应商价格表同时建连与办公网 NAT）。
+      throttle: config.throttleMaxConnectionsPerMinute,
       consideredSeconds: 60,
-      banTime: 5,
+      banTime: config.throttleBanMinutes,
     }),
   ]
   if (deps.redisExtension) extensions.push(deps.redisExtension)

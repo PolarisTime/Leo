@@ -20,12 +20,18 @@ import {
   type CellParts,
   type CellValue,
   cellValuesEqual,
+  clearEmptyCellResidue,
+  DEFAULT_PRICE_STATUS,
   isMeaningfulCell,
   parseCellKey,
   readDocSnapshot,
 } from './doc-model.js'
 import type { Logger } from './logger.js'
-import { nextRetryDelayMs, SYSTEM_ACTOR_ID } from './materializer-support.js'
+import {
+  nextRetryDelayMs,
+  SERVER_SYNC_ORIGIN,
+  SYSTEM_ACTOR_ID,
+} from './materializer-support.js'
 import { parseRoom } from './room.js'
 import type {
   CellChange,
@@ -145,7 +151,7 @@ export class CollabMaterializer {
     // 报价日期不做加载期对账：SQL 表头没有可靠的回读值（quoted_on 为可选列），
     // 每次加载都写一次会让版本号无谓自增；等下一次真实编辑再落库。
     state.lastQuotedOn = snapshot.meta.quotedOn
-    this.applyDocumentDiff(state, snapshot, SYSTEM_ACTOR_ID)
+    this.applyDocumentDiff(state, snapshot, SYSTEM_ACTOR_ID, doc)
     if (state.pending.size > 0 || state.pendingQuotedOn !== null) {
       this.scheduleFlush(state, 0)
     }
@@ -169,7 +175,7 @@ export class CollabMaterializer {
       state.baseline = new Map()
     }
     await this.ensureBaseline(state, snapshot.meta.listId)
-    this.applyDocumentDiff(state, snapshot, actorId)
+    this.applyDocumentDiff(state, snapshot, actorId, doc)
     if (state.pending.size > 0 || state.pendingQuotedOn !== null) {
       this.scheduleFlush(state, this.debounceMs)
     }
@@ -308,8 +314,23 @@ export class CollabMaterializer {
     state: RoomState,
     snapshot: ReturnType<typeof readDocSnapshot>,
     actorId: string,
+    doc?: Y.Doc,
   ): void {
+    const nextLastSeen = new Map<string, CellValue>(snapshot.cells)
+    const staleEmptyKeys: string[] = []
     for (const [cellKey, nextValue] of snapshot.cells) {
+      const meaningful = isMeaningfulCell(nextValue)
+      if (
+        !meaningful &&
+        (nextValue.remark !== '' || nextValue.status !== DEFAULT_PRICE_STATUS)
+      ) {
+        staleEmptyKeys.push(cellKey)
+        nextLastSeen.set(cellKey, {
+          price: null,
+          status: DEFAULT_PRICE_STATUS,
+          remark: '',
+        })
+      }
       const previous = state.lastSeen.get(cellKey)
       if (previous && cellValuesEqual(previous, nextValue)) continue
       const parts = parseCellKey(cellKey)
@@ -327,7 +348,10 @@ export class CollabMaterializer {
       if (parts === null) continue
       this.recordPending(state, cellKey, parts, null, actorId)
     }
-    state.lastSeen = new Map(snapshot.cells)
+    if (doc && staleEmptyKeys.length > 0) {
+      clearEmptyCellResidue(doc, staleEmptyKeys, SERVER_SYNC_ORIGIN)
+    }
+    state.lastSeen = nextLastSeen
 
     if (snapshot.meta.quotedOn !== state.lastQuotedOn) {
       state.pendingQuotedOn = snapshot.meta.quotedOn
@@ -342,7 +366,7 @@ export class CollabMaterializer {
     value: CellValue | null,
     actorId: string,
   ): void {
-    // 「清空」= 价格为空、状态 NORMAL、无备注：SQL 里不该有这一行。
+    // 「清空」= 非有效格（price=null 且非 OUT_OF_STOCK）：SQL 里不该有这一行。
     const next = value !== null && isMeaningfulCell(value) ? value : null
     const existedBefore = state.baseline.has(cellKey)
     /*
@@ -351,6 +375,15 @@ export class CollabMaterializer {
      * 都会拿它当变更，把 mk_supplier_price_list.version 顶上去（版本号是所有失效/乐观锁的信号）。
      */
     if (next === null && !existedBefore) {
+      state.pending.delete(cellKey)
+      return
+    }
+    const baselineValue = state.baseline.get(cellKey)
+    if (
+      next !== null &&
+      baselineValue &&
+      cellValuesEqual(baselineValue, next)
+    ) {
       state.pending.delete(cellKey)
       return
     }

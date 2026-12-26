@@ -176,42 +176,104 @@ describe('物化器：差异写与幂等', () => {
     materializer.dispose()
   })
 
-  it('无价格（price=null）即使带 OUT_OF_STOCK 或备注也不落成幽灵行（与 SupplierPriceService.saveItems 对齐）', async () => {
+  it('空格标记无货（price=null + OUT_OF_STOCK）落库 price=null + OUT_OF_STOCK，取消无货后删除行', async () => {
     const store = seedStore()
     const materializer = createMaterializer(store)
     const doc = makeDoc()
     await materializer.syncOnLoad(ROOM, doc)
 
     setCell(doc, CELL, { price: null, status: 'OUT_OF_STOCK', remark: '缺货' })
+    await materializer.observe(ROOM, doc, '9001')
+    const marked = await materializer.flushRoom(ROOM)
+
+    assert.equal(marked?.upserted, 1)
+    assert.equal(marked?.deleted, 0)
+    const item = store.getItem(LIST_ID, CELL_KEY)
+    assert.ok(item)
+    assert.equal(item.price, null)
+    assert.equal(item.status, 'OUT_OF_STOCK')
+    assert.equal(item.remark, '缺货')
+    assert.equal(store.lists.get(LIST_ID)?.version, 1)
+
+    // 取消无货（回到 NORMAL 且无价）→ 删除 SQL 行
+    setCell(doc, CELL, { price: null, status: 'NORMAL', remark: '' })
+    await materializer.observe(ROOM, doc, '9002')
+    const cleared = await materializer.flushRoom(ROOM)
+    assert.equal(cleared?.deleted, 1)
+    assert.equal(store.getItem(LIST_ID, CELL_KEY), undefined)
+    materializer.dispose()
+  })
+
+  it('无价格且非 OUT_OF_STOCK（如仅带备注或 PENDING）不落成幽灵行，并清理 Y.Doc 残留备注', async () => {
+    const store = seedStore()
+    const materializer = createMaterializer(store)
+    const doc = makeDoc()
+    await materializer.syncOnLoad(ROOM, doc)
+
+    setCell(doc, CELL, { price: null, status: 'PENDING', remark: '幽灵备注' })
     await materializer.observe(ROOM, doc, '9001')
     const result = await materializer.flushRoom(ROOM)
 
     assert.equal(result, null)
     assert.equal(store.getItem(LIST_ID, CELL_KEY), undefined)
     assert.equal(store.lists.get(LIST_ID)?.version, 0)
-    assert.equal(store.audits.length, 0)
+    // Y.Doc 残留的备注与状态已被清理，后续重新填价不会复活旧备注
+    const rawCell = doc.getMap<Y.Map<unknown>>('cells').get(CELL_KEY)
+    assert.equal(rawCell?.get('remark'), '')
+    assert.equal(rawCell?.get('priceStatus'), 'NORMAL')
     materializer.dispose()
   })
 
-  it('清空既有缺货格的价格（保留旧 status/remark）→ 删除条目并记清空审计', async () => {
+  it('清空既有格价格时即使前端未清 remark 也会清理 Y.Doc 残留，重填价格不复活旧备注', async () => {
     const store = seedStore()
     const materializer = createMaterializer(store)
     const doc = makeDoc()
     await materializer.syncOnLoad(ROOM, doc)
 
-    setCell(doc, CELL, { price: 3280, status: 'OUT_OF_STOCK', remark: '缺货' })
+    setCell(doc, CELL, { price: 3280, status: 'NORMAL', remark: '历史备注' })
     await materializer.observe(ROOM, doc, '9001')
     await materializer.flushRoom(ROOM)
-    assert.ok(store.getItem(LIST_ID, CELL_KEY))
+    assert.equal(store.getItem(LIST_ID, CELL_KEY)?.remark, '历史备注')
 
-    setCell(doc, CELL, { price: null, status: 'OUT_OF_STOCK', remark: '缺货' })
+    // 模拟只把 price 设为 null、遗留 remark='历史备注'
+    doc.transact(() => {
+      doc.getMap<Y.Map<unknown>>('cells').get(CELL_KEY)?.set('price', null)
+    })
     await materializer.observe(ROOM, doc, '9002')
-    const result = await materializer.flushRoom(ROOM)
-
-    assert.equal(result?.deleted, 1)
+    const cleared = await materializer.flushRoom(ROOM)
+    assert.equal(cleared?.deleted, 1)
     assert.equal(store.getItem(LIST_ID, CELL_KEY), undefined)
-    assert.equal(store.audits.at(-1)?.price, null)
-    assert.equal(store.audits.at(-1)?.priceStatus, null)
+
+    // 重填新价格：不得复活 '历史备注'
+    doc.transact(() => {
+      doc.getMap<Y.Map<unknown>>('cells').get(CELL_KEY)?.set('price', 3350)
+    })
+    await materializer.observe(ROOM, doc, '9003')
+    await materializer.flushRoom(ROOM)
+    assert.equal(store.getItem(LIST_ID, CELL_KEY)?.price, 3350)
+    assert.equal(store.getItem(LIST_ID, CELL_KEY)?.remark, '')
+    assert.equal(store.audits.at(-1)?.remark, null)
+    materializer.dispose()
+  })
+
+  it('有价格清空 remark（写空串或删键）落库清空且审计记 null', async () => {
+    const store = seedStore()
+    const materializer = createMaterializer(store)
+    const doc = makeDoc()
+    await materializer.syncOnLoad(ROOM, doc)
+
+    setCell(doc, CELL, { price: 3280, status: 'NORMAL', remark: '原备注' })
+    await materializer.observe(ROOM, doc, '9001')
+    await materializer.flushRoom(ROOM)
+
+    doc.transact(() => {
+      doc.getMap<Y.Map<unknown>>('cells').get(CELL_KEY)?.delete('remark')
+    })
+    await materializer.observe(ROOM, doc, '9002')
+    const updated = await materializer.flushRoom(ROOM)
+
+    assert.equal(updated?.upserted, 1)
+    assert.equal(store.getItem(LIST_ID, CELL_KEY)?.remark, '')
     assert.equal(store.audits.at(-1)?.remark, null)
     materializer.dispose()
   })

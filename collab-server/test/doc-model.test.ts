@@ -77,7 +77,7 @@ describe('格子值归一化', () => {
     assert.equal(cell.remark.length, 255)
   })
 
-  it('清空判定：与 SupplierPriceService.saveItems 对齐，仅 price !== null 的格才落库', () => {
+  it('清空判定：与 SupplierPriceService.saveItems 三态对齐，仅 price !== null 或 OUT_OF_STOCK 落库', () => {
     assert.equal(
       isMeaningfulCell({ price: null, status: 'NORMAL', remark: '' }),
       false,
@@ -92,10 +92,14 @@ describe('格子值归一化', () => {
     )
     assert.equal(
       isMeaningfulCell({ price: null, status: 'OUT_OF_STOCK', remark: '' }),
-      false,
+      true,
     )
     assert.equal(
       isMeaningfulCell({ price: null, status: 'NORMAL', remark: '待议' }),
+      false,
+    )
+    assert.equal(
+      isMeaningfulCell({ price: null, status: 'PENDING', remark: '' }),
       false,
     )
   })

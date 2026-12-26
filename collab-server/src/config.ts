@@ -40,8 +40,12 @@ export interface CollabConfig {
   maxDebounceMs: number
   /** 单条 Yjs update 的字节上限，超出直接拒绝（默认 256KB）。 */
   maxUpdateBytes: number
-  /** 每用户最大连接数（默认 5）。 */
+  /** 每用户最大连接数（默认 32，支持多品牌供应商价格表并发房间）。 */
   maxConnectionsPerUser: number
+  /** 单 IP 每分钟最大连接尝试次数（默认 240，适配多品牌列同时建连与 NAT 办公网）。 */
+  throttleMaxConnectionsPerMinute: number
+  /** 单 IP 超出连接频率限制后的封禁时长（分钟，默认 5）。 */
+  throttleBanMinutes: number
   /** 雪花 ID 的机器号（0-1023）。必须与 Java 实例错开，避免同一毫秒撞号。 */
   snowflakeWorkerId: number
   /** 物化失败重试的基数 / 上限（指数退避）。 */
@@ -165,10 +169,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CollabConfig {
     maxConnectionsPerUser: readInt(
       env,
       'COLLAB_MAX_CONNECTIONS_PER_USER',
-      5,
+      32,
       1,
       1000,
     ),
+    throttleMaxConnectionsPerMinute: readInt(
+      env,
+      'COLLAB_THROTTLE_MAX_CONNECTIONS',
+      240,
+      10,
+      10_000,
+    ),
+    throttleBanMinutes: readInt(env, 'COLLAB_THROTTLE_BAN_MINUTES', 5, 1, 60),
     snowflakeWorkerId: readInt(env, 'COLLAB_SNOWFLAKE_WORKER_ID', 7, 0, 1023),
     materializeRetryBaseMs: readInt(
       env,

@@ -277,12 +277,16 @@ export function normalizeCellValue(value: unknown): CellValue {
 /**
  * 该格是否需要存在于 SQL 中。
  *
- * <p>与 Java 侧 `SupplierPriceService.saveItems` 单一口径对齐：`price === null` 表示不报价
- * （与 0 元严格区分），不允许仅凭 `OUT_OF_STOCK` 状态或备注落库成 `price = NULL` 的幽灵行；
- * 价格清空即在物化时删除对应 `mk_supplier_price_item` 行，与设计文档 §6.2 的 `deleteClearedItems` 一致。</p>
+ * <p>与 Java 侧 `SupplierPriceService.saveItems` 单一口径对齐（三态语义）：</p>
+ * <ul>
+ *   <li>`price !== null`：已报价（含 `OUT_OF_STOCK` 保留参考价）→ 落库；</li>
+ *   <li>`price === null && status === 'OUT_OF_STOCK'`：空格显式标记无货 → 落库（price=NULL）；</li>
+ *   <li>`price === null && status !== 'OUT_OF_STOCK'`：空格/已清空 → 物化时删除对应 SQL 行，
+ *       不保留仅剩备注或其它状态的幽灵行。</li>
+ * </ul>
  */
 export function isMeaningfulCell(cell: CellValue): boolean {
-  return cell.price !== null
+  return cell.price !== null || cell.status === 'OUT_OF_STOCK'
 }
 
 export function cellValuesEqual(left: CellValue, right: CellValue): boolean {
@@ -420,6 +424,50 @@ export function writeDocVersion(
   if (metaMap.get('version') === numeric) return false
   doc.transact(() => {
     metaMap.set('version', numeric)
+  }, origin)
+  return true
+}
+
+/**
+ * 清理已清空单元格（`!isMeaningfulCell`）在 Y.Doc 中残留的旧备注与非默认状态，
+ * 防止后续重新填价时把已清空单元格的历史备注复活写回数据库。
+ */
+export function clearEmptyCellResidue(
+  doc: Y.Doc,
+  cellKeys: readonly string[],
+  origin: unknown = SERVER_SYNC_ORIGIN,
+): boolean {
+  if (cellKeys.length === 0) return false
+  const cellsMap = doc.getMap<Y.Map<unknown>>(CELLS_FIELD)
+  const dirtyKeys: string[] = []
+  for (const cellKey of cellKeys) {
+    const yCell = cellsMap.get(cellKey)
+    if (!(yCell instanceof Y.Map)) continue
+    const normalized = normalizeCellValue(yCell)
+    if (isMeaningfulCell(normalized)) continue
+    const hasResidualRemark =
+      normalized.remark !== '' ||
+      (yCell.has('remark') &&
+        yCell.get('remark') !== '' &&
+        yCell.get('remark') !== null)
+    const hasResidualStatus =
+      normalized.status !== DEFAULT_PRICE_STATUS ||
+      yCell.has(LEGACY_CELL_STATUS_FIELD)
+    if (hasResidualRemark || hasResidualStatus) {
+      dirtyKeys.push(cellKey)
+    }
+  }
+  if (dirtyKeys.length === 0) return false
+  doc.transact(() => {
+    for (const cellKey of dirtyKeys) {
+      const yCell = cellsMap.get(cellKey)
+      if (!(yCell instanceof Y.Map)) continue
+      yCell.set('remark', '')
+      yCell.set(CELL_PRICE_STATUS_FIELD, DEFAULT_PRICE_STATUS)
+      if (yCell.has(LEGACY_CELL_STATUS_FIELD)) {
+        yCell.delete(LEGACY_CELL_STATUS_FIELD)
+      }
+    }
   }, origin)
   return true
 }

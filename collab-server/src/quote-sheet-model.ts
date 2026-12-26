@@ -42,10 +42,18 @@ export interface QuoteSheetMeta {
   version: number | null
 }
 
+export interface QuoteSheetItemPresence {
+  ton: boolean
+  openedTon: boolean
+  remark: boolean
+}
+
 export interface QuoteSheetSnapshot {
   meta: QuoteSheetMeta
-  /** key = itemId；value 只含存在的字段。 */
+  /** key = itemId；value 只含存在的有效字段。 */
   items: Map<string, QuoteSheetItemValue>
+  /** key = itemId；标记 Y.Map 中显式出现过的字段键（区分「未播种缺键」与「显式设 null/空串」）。 */
+  presentFields?: Map<string, QuoteSheetItemPresence>
 }
 
 /** SQL 侧的当前值（物化基线）。 */
@@ -132,6 +140,7 @@ export function readQuoteSheetSnapshot(doc: Y.Doc): QuoteSheetSnapshot {
   const sheetIdRaw = metaMap.get('sheetId')
   const itemsMap = doc.getMap<Y.Map<unknown>>(QUOTE_SHEET_ITEMS_FIELD)
   const items = new Map<string, QuoteSheetItemValue>()
+  const presentFields = new Map<string, QuoteSheetItemPresence>()
   for (const [itemId, item] of itemsMap.entries()) {
     // itemId 必须是服务端雪花 id 的十进制字符串：脏数据（空键/非数字）直接跳过，
     // 否则物化会拿它去 UPDATE 一个不存在的行。
@@ -145,6 +154,11 @@ export function readQuoteSheetSnapshot(doc: Y.Doc): QuoteSheetSnapshot {
     const remark = toNonEmptyText(item.get('remark'))
     if (remark !== undefined) value.remark = remark
     items.set(itemId, value)
+    presentFields.set(itemId, {
+      ton: item.has('ton'),
+      openedTon: item.has('openedTon'),
+      remark: item.has('remark'),
+    })
   }
   return {
     meta: {
@@ -160,6 +174,7 @@ export function readQuoteSheetSnapshot(doc: Y.Doc): QuoteSheetSnapshot {
           : null,
     },
     items,
+    presentFields,
   }
 }
 
@@ -235,7 +250,11 @@ export function applyQuoteSheetDocPatch(
   const upsertEntries: Array<
     [
       string,
-      { ton?: number | null; openedTon?: number | null; remark?: string | null },
+      {
+        ton?: number | null
+        openedTon?: number | null
+        remark?: string | null
+      },
     ]
   > = []
 

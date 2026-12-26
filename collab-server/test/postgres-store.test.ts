@@ -921,12 +921,15 @@ describe('PostgresStore 报单比价物化锁校验（spec_quantity_locked / loc
   })
 })
 
-describe('PostgresStore price=null + OUT_OF_STOCK 持久化对齐', () => {
-  it('existedBefore=false 且 price=null + OUT_OF_STOCK：不插幽灵行、不加版本号、不写审计', async () => {
+describe('PostgresStore price=null + OUT_OF_STOCK 三态持久化对齐', () => {
+  it('existedBefore=false 且 price=null + OUT_OF_STOCK：允许落库 price=NULL + OUT_OF_STOCK 并记审计', async () => {
     const pool = new FakePool(
       withSchema((text) => {
-        if (text.includes('SELECT version FROM mk_supplier_price_list')) {
-          return [{ version: '6' }]
+        if (text.includes('UPDATE mk_supplier_price_list')) {
+          return [{ version: '7' }]
+        }
+        if (text.includes('SELECT COALESCE(MAX(sort_order), 0)')) {
+          return [{ max_order: 2 }]
         }
         return []
       }),
@@ -952,6 +955,56 @@ describe('PostgresStore price=null + OUT_OF_STOCK 持久化对齐', () => {
     })
 
     assert.deepEqual(result, {
+      version: '7',
+      upserted: 1,
+      deleted: 0,
+      audited: 1,
+    })
+    const upsert = pool.queries.find((q) =>
+      q.text.includes('INSERT INTO mk_supplier_price_item'),
+    )
+    assert.ok(upsert)
+    assert.equal(upsert.values?.[6], null)
+    assert.equal(upsert.values?.[7], 'OUT_OF_STOCK')
+    assert.equal(upsert.values?.[8], '无货')
+    const auditInsert = pool.queries.find((q) =>
+      q.text.includes('INSERT INTO mk_supplier_price_cell_op'),
+    )
+    assert.equal(auditInsert?.values?.[3], null)
+    assert.equal(auditInsert?.values?.[4], 'OUT_OF_STOCK')
+    assert.equal(auditInsert?.values?.[5], '无货')
+  })
+
+  it('existedBefore=false 且 price=null + NORMAL（非无货）：不插幽灵行、不加版本号、不写审计', async () => {
+    const pool = new FakePool(
+      withSchema((text) => {
+        if (text.includes('SELECT version FROM mk_supplier_price_list')) {
+          return [{ version: '6' }]
+        }
+        return []
+      }),
+    )
+    const store = createStore(pool)
+    await store.init()
+    pool.queries.length = 0
+
+    const result = await store.applyChanges({
+      room: 'supplier-price-list:1001',
+      listId: '1001',
+      changes: [
+        {
+          cellKey: CELL_KEY,
+          parts: CELL,
+          next: { price: null, status: 'NORMAL', remark: '幽灵备注' },
+          actorId: '9001',
+          existedBefore: false,
+        },
+      ],
+      quotedOn: null,
+      actorId: '9001',
+    })
+
+    assert.deepEqual(result, {
       version: '6',
       upserted: 0,
       deleted: 0,
@@ -962,14 +1015,9 @@ describe('PostgresStore price=null + OUT_OF_STOCK 持久化对齐', () => {
         .texts()
         .some((text) => text.startsWith('INSERT INTO mk_supplier_price_item')),
     )
-    assert.ok(
-      !pool
-        .texts()
-        .some((text) => text.startsWith('UPDATE mk_supplier_price_list')),
-    )
   })
 
-  it('existedBefore=true 且 price=null + OUT_OF_STOCK：走 DELETE 且审计记全空', async () => {
+  it('existedBefore=true 且 price=null + NORMAL（清空/取消无货）：走 DELETE 且审计记全空', async () => {
     const pool = new FakePool(
       withSchema((text) => {
         if (text.includes('UPDATE mk_supplier_price_list')) {
@@ -989,7 +1037,7 @@ describe('PostgresStore price=null + OUT_OF_STOCK 持久化对齐', () => {
         {
           cellKey: CELL_KEY,
           parts: CELL,
-          next: { price: null, status: 'OUT_OF_STOCK', remark: '无货' },
+          next: { price: null, status: 'NORMAL', remark: '' },
           actorId: '9001',
           existedBefore: true,
         },

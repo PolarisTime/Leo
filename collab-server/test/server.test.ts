@@ -172,6 +172,22 @@ describe('单用户连接数限制', () => {
     registry.add('user-1', 'socket-c')
     assert.equal(registry.size(), 1)
   })
+
+  it('默认配置支持多品牌供应商并发连接（maxConnectionsPerUser=32, throttle=240/min）', () => {
+    const defaults = loadConfig({
+      NODE_ENV: 'test',
+      COLLAB_JWT_SECRET: TEST_JWT_SECRET,
+    })
+    assert.equal(defaults.maxConnectionsPerUser, 32)
+    assert.equal(defaults.throttleMaxConnectionsPerMinute, 240)
+    assert.equal(defaults.throttleBanMinutes, 5)
+    // 支持 10 个以上品牌同时打开而不撞单用户连接上限
+    const registry = new ConnectionRegistry(defaults.maxConnectionsPerUser)
+    for (let i = 1; i <= 12; i += 1) {
+      registry.add('user-multi-brand', `socket-${i}`)
+    }
+    assert.equal(registry.size(), 1)
+  })
 })
 
 describe('报价单物化版本号回写与锁定回退（server 接线）', () => {

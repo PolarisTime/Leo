@@ -177,16 +177,26 @@ export class QuoteMaterializer {
    * （见测试「文档里整行消失」「净变化为零」钉住的两条语义）。</p>
    */
   async syncOnLoad(room: string, doc: Y.Doc): Promise<void> {
-    const snapshot = readQuoteSheetSnapshot(doc)
+    let snapshot = readQuoteSheetSnapshot(doc)
     const state = this.ensureRoom(room, snapshot.meta.sheetId)
     await this.ensureBaseline(state, snapshot.meta.sheetId)
+    if (
+      this.backfillMissingBaselineFields(
+        doc,
+        state.baseline,
+        snapshot,
+        state.baseline.keys(),
+      )
+    ) {
+      snapshot = readQuoteSheetSnapshot(doc)
+    }
     this.applyDocumentDiff(state, snapshot, SYSTEM_ACTOR_ID, 'load')
     if (state.pending.size > 0) this.scheduleFlush(state, 0)
   }
 
   /** 文档每次变更时调用（`onChange`），还是按「这一行/这一格被谁改成什么」归因。 */
   async observe(room: string, doc: Y.Doc, actorId: string): Promise<void> {
-    const snapshot = readQuoteSheetSnapshot(doc)
+    let snapshot = readQuoteSheetSnapshot(doc)
     const state = this.ensureRoom(room, snapshot.meta.sheetId)
     if (
       state.sheetId !== snapshot.meta.sheetId &&
@@ -196,6 +206,7 @@ export class QuoteMaterializer {
       state.baselineLoaded = false
       state.baseline = new Map()
       state.lastSeen = new Map()
+      state.seenFields = new Map()
     }
     await this.ensureBaseline(state, snapshot.meta.sheetId)
     /*
@@ -210,6 +221,29 @@ export class QuoteMaterializer {
         this.unknownItemReloadCooldownMs
     ) {
       await this.reloadBaseline(room)
+    }
+    /*
+     * 防止未播种行单字段编辑抹掉同行兄弟字段：
+     * 若客户端对一条此前未在 Y.Doc 中出现过（!seenFields.has(itemId)）的行只写入了单个字段
+     * （例如只改 openedTon），立即把 SQL 基线里非空的其它字段以 SERVER_SYNC_ORIGIN 补进 Y.Doc，
+     * 避免对端/前端回读把 ton/remark 覆盖为 undefined。
+     */
+    const unseededItemIds: string[] = []
+    for (const itemId of snapshot.items.keys()) {
+      if (!state.seenFields.has(itemId) && state.baseline.has(itemId)) {
+        unseededItemIds.push(itemId)
+      }
+    }
+    if (
+      unseededItemIds.length > 0 &&
+      this.backfillMissingBaselineFields(
+        doc,
+        state.baseline,
+        snapshot,
+        unseededItemIds,
+      )
+    ) {
+      snapshot = readQuoteSheetSnapshot(doc)
     }
     this.applyDocumentDiff(state, snapshot, actorId)
     if (state.pending.size > 0) this.scheduleFlush(state, this.debounceMs)
@@ -273,13 +307,37 @@ export class QuoteMaterializer {
         if (!pending) {
           if (wasBaselineLoaded && !prevRecord) {
             // REST 新增行：若文档里还没有该行则把 SQL 初始值同步进 Y.Doc；
-            // 若用户已在通知到达前抢先在 Y.Doc 写入该行，保留用户输入交给后续 diff 落库。
+            // 若用户已在通知到达前抢先在 Y.Doc 写入单个字段，保留用户已写字段并补齐缺失的非空兄弟字段，
+            // 防止回读抹掉 REST 已落库的其它字段。
             if (!beforeSnapshot.items.has(itemId)) {
               upsert.set(itemId, {
                 ton: nextRecord.ton,
                 openedTon: nextRecord.openedTon,
                 remark: nextRecord.remark,
               })
+            } else {
+              const present = beforeSnapshot.presentFields?.get(itemId)
+              const partialPatch: {
+                ton?: number | null
+                openedTon?: number | null
+                remark?: string | null
+              } = {}
+              if (!present?.ton && nextRecord.ton !== null) {
+                partialPatch.ton = nextRecord.ton
+              }
+              if (!present?.openedTon && nextRecord.openedTon !== null) {
+                partialPatch.openedTon = nextRecord.openedTon
+              }
+              if (!present?.remark && nextRecord.remark !== null) {
+                partialPatch.remark = nextRecord.remark
+              }
+              if (
+                'ton' in partialPatch ||
+                'openedTon' in partialPatch ||
+                'remark' in partialPatch
+              ) {
+                upsert.set(itemId, partialPatch)
+              }
             }
           } else {
             // 已有行且无待刷盘编辑：以 SQL 权威值回同步到 Y.Doc，避免旧值覆写 REST 改动。
@@ -495,6 +553,43 @@ export class QuoteMaterializer {
     return false
   }
 
+  /** 将 SQL 基线中非空且 Y.Doc 尚未携带的兄弟字段以 SERVER_SYNC_ORIGIN 补齐到 Y.Doc。 */
+  private backfillMissingBaselineFields(
+    doc: Y.Doc,
+    baseline: Map<string, QuoteSheetItemRecord>,
+    snapshot: ReturnType<typeof readQuoteSheetSnapshot>,
+    itemIds: Iterable<string>,
+  ): boolean {
+    const upsert = new Map<
+      string,
+      { ton?: number | null; openedTon?: number | null; remark?: string | null }
+    >()
+    for (const itemId of itemIds) {
+      const record = baseline.get(itemId)
+      if (!record) continue
+      const present = snapshot.presentFields?.get(itemId)
+      const patch: {
+        ton?: number | null
+        openedTon?: number | null
+        remark?: string | null
+      } = {}
+      if (!present?.ton && record.ton !== null) {
+        patch.ton = record.ton
+      }
+      if (!present?.openedTon && record.openedTon !== null) {
+        patch.openedTon = record.openedTon
+      }
+      if (!present?.remark && record.remark !== null) {
+        patch.remark = record.remark
+      }
+      if ('ton' in patch || 'openedTon' in patch || 'remark' in patch) {
+        upsert.set(itemId, patch)
+      }
+    }
+    if (upsert.size === 0) return false
+    return applyQuoteSheetDocPatch(doc, { upsert }, SERVER_SYNC_ORIGIN)
+  }
+
   /** 对比 lastSeen 与新快照，把「与 SQL 不同的行」记进 pending。 */
   private applyDocumentDiff(
     state: QuoteRoomState,
@@ -509,36 +604,40 @@ export class QuoteMaterializer {
     >()
     for (const [itemId, value] of snapshot.items) {
       const baseline = state.baseline.get(itemId)
+      const present = snapshot.presentFields?.get(itemId)
       const fields = {
-        ton: value?.ton !== undefined,
-        openedTon: value?.openedTon !== undefined,
-        remark: value?.remark !== undefined,
+        ton: value?.ton !== undefined || Boolean(present?.ton),
+        openedTon:
+          value?.openedTon !== undefined || Boolean(present?.openedTon),
+        remark: value?.remark !== undefined || Boolean(present?.remark),
       }
       nextFields.set(itemId, fields)
       /*
        * 缺字段的语义按阶段/历史区分：
        * - `load`（打开单据/重连）：缺字段只表示"这条文档没写过该字段"（旧版本、断线半截），
        *   取 SQL 基线值，否则每次进房间都会把备注/吨位/已开吨位写成 NULL；
-       * - `change`（运行期）：**上一次真实存在过、这次没了** = 用户清空该字段 → NULL；
+       * - `change`（运行期）：显式携带键（含显式写 null/空串）按文档值处理；
+       *   上一次真实存在过、这次被删键 = 用户清空该字段 → NULL；
        *   从未出现过的字段仍沿用基线（否则"只改吨位"会顺手把备注或已开吨位清空）。
        */
       const previousFields = state.seenFields.get(itemId)
+      const docRecord = toQuoteItemRecord(value)
       const record =
         mode === 'load'
           ? mergeWithBaseline(baseline, value)
           : {
               ton: fields.ton
-                ? toQuoteItemRecord(value).ton
+                ? docRecord.ton
                 : previousFields?.ton
                   ? null
                   : (baseline?.ton ?? null),
               openedTon: fields.openedTon
-                ? toQuoteItemRecord(value).openedTon
+                ? docRecord.openedTon
                 : previousFields?.openedTon
                   ? null
                   : (baseline?.openedTon ?? null),
               remark: fields.remark
-                ? toQuoteItemRecord(value).remark
+                ? docRecord.remark
                 : previousFields?.remark
                   ? null
                   : (baseline?.remark ?? null),

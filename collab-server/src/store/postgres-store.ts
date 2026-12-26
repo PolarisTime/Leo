@@ -745,7 +745,7 @@ export class PostgresStore
     return withTransaction(this.pool, async (client) => {
       const normalizedChanges = request.changes.map((change) => ({
         ...change,
-        // 与 SupplierPriceService.saveItems 单一口径对齐：price === null 不可落成幽灵行。
+        // 与 SupplierPriceService.saveItems 单一口径对齐：仅 price !== null 或 OUT_OF_STOCK 落库。
         next:
           change.next !== null && isMeaningfulCell(change.next)
             ? change.next
