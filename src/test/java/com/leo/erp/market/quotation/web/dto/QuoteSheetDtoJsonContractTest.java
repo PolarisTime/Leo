@@ -47,6 +47,21 @@ class QuoteSheetDtoJsonContractTest {
         assertThat(json).contains("\"version\":\"7\"");
         assertThat(json).contains("\"rowType\":\"PRODUCT\"");
         assertThat(json).contains("\"remark\":\"急单\"");
+        assertThat(json).contains("\"lockedFreight\":null");
+    }
+
+    @Test
+    void response_serializesLockedFreightWhenPresent() throws Exception {
+        QuoteSheetResponse response = new QuoteSheetResponse(
+                1L, "1", "锁定报单", 123L, "云潮筝鸣府",
+                LocalDate.of(2026, 9, 9), LocalDate.of(2026, 9, 10), "9:30 上午", new BigDecimal("30.00"),
+                false, true, new BigDecimal("35.50"), "QUOTING", null, List.of(), List.of(),
+                null, null, 2L);
+
+        String json = objectMapper.writeValueAsString(response);
+
+        assertThat(json).contains("\"specQuantityLocked\":true");
+        assertThat(json).contains("\"lockedFreight\":35.50");
     }
 
     @Test

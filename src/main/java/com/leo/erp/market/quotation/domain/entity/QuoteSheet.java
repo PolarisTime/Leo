@@ -60,6 +60,10 @@ public class QuoteSheet extends AbstractAuditableEntity implements StatusAwareEn
     @Column(name = "spec_quantity_locked", nullable = false)
     private boolean specQuantityLocked = false;
 
+    /** 规格数量锁定时固化的项目运费快照(元/吨); 未锁定时为 null。 */
+    @Column(name = "locked_freight", precision = 12, scale = 2)
+    private BigDecimal lockedFreight;
+
     @Column(name = "status", nullable = false, length = 32)
     private String status = StatusConstants.QUOTING;
 

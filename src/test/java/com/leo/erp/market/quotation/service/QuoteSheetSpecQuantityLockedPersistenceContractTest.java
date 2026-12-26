@@ -41,4 +41,28 @@ class QuoteSheetSpecQuantityLockedPersistenceContractTest {
         assertThat(column.nullable()).isFalse();
         assertThat(new QuoteSheet().isSpecQuantityLocked()).isFalse();
     }
+
+    @Test
+    void v228Migration_declaresNullableLockedFreightColumn() throws IOException {
+        String sql = Files.readString(Path.of(
+                "src/main/resources/db/migration/V228__quote_sheet_locked_freight.sql"));
+
+        assertThat(sql).contains("ALTER TABLE public.mk_quote_sheet");
+        assertThat(sql).contains("ADD COLUMN IF NOT EXISTS locked_freight numeric(12,2)");
+        assertThat(sql).doesNotContain("DROP COLUMN");
+    }
+
+    @Test
+    void quoteSheet_lockedFreightMappedToNullableNumeric12Scale2Column() throws NoSuchFieldException {
+        Field field = QuoteSheet.class.getDeclaredField("lockedFreight");
+
+        assertThat(field.getType()).isEqualTo(java.math.BigDecimal.class);
+        Column column = field.getAnnotation(Column.class);
+        assertThat(column).isNotNull();
+        assertThat(column.name()).isEqualTo("locked_freight");
+        assertThat(column.nullable()).isTrue();
+        assertThat(column.precision()).isEqualTo(12);
+        assertThat(column.scale()).isEqualTo(2);
+        assertThat(new QuoteSheet().getLockedFreight()).isNull();
+    }
 }

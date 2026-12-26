@@ -24,19 +24,32 @@ public record QuoteSheetResponse(
         BigDecimal lengthPremium,
         boolean locked,
         boolean specQuantityLocked,
+        BigDecimal lockedFreight,
         String status,
         String remark,
         List<BrandResponse> brands,
         List<ItemResponse> items,
-         LocalDateTime createdAt,
-         LocalDateTime updatedAt,
-         Long version
+        LocalDateTime createdAt,
+        LocalDateTime updatedAt,
+        Long version
 ) {
+
+    /** 兼容既有调用方(未显式携带 lockedFreight)。 */
+    public QuoteSheetResponse(
+            Long id, String sheetNo, String name, Long projectId, String projectName,
+            LocalDate orderDate, LocalDate refDate, String refPeriod, BigDecimal lengthPremium,
+            boolean locked, boolean specQuantityLocked, String status, String remark,
+            List<BrandResponse> brands, List<ItemResponse> items,
+            LocalDateTime createdAt, LocalDateTime updatedAt, Long version) {
+        this(id, sheetNo, name, projectId, projectName, orderDate, refDate, refPeriod,
+                lengthPremium, locked, specQuantityLocked, null, status, remark,
+                brands, items, createdAt, updatedAt, version);
+    }
 
     /** 以提交后回读的权威版本覆盖当前版本, 其余字段保持不变。 */
     public QuoteSheetResponse withVersion(Long newVersion) {
         return new QuoteSheetResponse(id, sheetNo, name, projectId, projectName, orderDate, refDate, refPeriod,
-                lengthPremium, locked, specQuantityLocked, status, remark,
+                lengthPremium, locked, specQuantityLocked, lockedFreight, status, remark,
                 brands, items, createdAt, updatedAt, newVersion);
     }
 

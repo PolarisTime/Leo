@@ -112,7 +112,12 @@ public class QuoteSheetStore {
         entity.setId(id);
         entity.setSheetNo(String.valueOf(id));
         apply(entity, request);
-        syncBrandSnapshot(entity, config);
+        syncBrandSnapshot(entity, config, false);
+        if (entity.isSpecQuantityLocked()) {
+            entity.setLockedFreight(resolveCurrentProjectFreight(entity, config));
+        } else {
+            entity.setLockedFreight(null);
+        }
         return toResponse(repository.saveAndFlush(entity));
     }
 
@@ -129,12 +134,17 @@ public class QuoteSheetStore {
         checkVersion(entity.getVersion(), expectedVersion);
         boolean headerOnly = request.brands() == null && request.items() == null;
         checkLockedRefChange(entity, request);
+        boolean wasSpecQuantityLocked = entity.isSpecQuantityLocked();
         if (headerOnly) {
             // 表头 PATCH 语义: 未显式携带 locked/specQuantityLocked(null) 时保留原值, 仅显式 false 解锁。
             boolean headerChanged = applyHeader(entity, request, true);
-            // 表头-only 不携带 brands: 仍以项目配置为真源全量协调快照, 消除配置增删品牌后的漂移。
+            boolean nowSpecQuantityLocked = entity.isSpecQuantityLocked();
+            // 表头-only 不携带 brands: 仍以项目配置为真源全量协调快照, 消除配置增删品牌后的漂移；
+            // 维持规格数量锁定时冻结既有品牌运费快照，锁定瞬间按最新项目运费固化，解锁时恢复实时运费。
             QuoteProjectConfig config = effectiveProjectConfig(entity.getProjectId()).orElse(null);
-            boolean snapshotChanged = syncBrandSnapshot(entity, config);
+            boolean freezeFreight = wasSpecQuantityLocked && nowSpecQuantityLocked;
+            boolean snapshotChanged = syncBrandSnapshot(entity, config, freezeFreight);
+            headerChanged |= syncLockedFreight(entity, config, wasSpecQuantityLocked, nowSpecQuantityLocked);
             // 仅快照子集合变更时 Hibernate 不会把父行标脏, 需显式 FORCE_INCREMENT 保证父版本恰好 +1;
             // 表头已变更时父行自然标脏, 不得叠加, 且无任何差异时不得自增。
             if (snapshotChanged && !headerChanged) {
@@ -149,13 +159,16 @@ public class QuoteSheetStore {
             // 由 @Version 自然递增一次, 再叠加 FORCE_INCREMENT 会变成 +2, 故仅在表头未变时强制自增,
             // 保证任意路径父版本恰好 +1。
             boolean headerChanged = applyHeader(entity, request, false);
+            boolean nowSpecQuantityLocked = entity.isSpecQuantityLocked();
+            boolean freezeFreight = wasSpecQuantityLocked && nowSpecQuantityLocked;
             // 项目配置存在时品牌快照完全由 syncBrandSnapshot 依据配置真源协调, 不再先按请求品牌
             // 重建, 避免请求品牌与配置不一致时同名品牌被删后以新雪花 ID 重建(ID 漂移, 徒增 DELETE/INSERT)。
             // 请求品牌仅在配置缺失(历史/未配置项目)时作为快照来源。
             if (config == null) {
-                replaceBrands(entity, request.brands());
+                replaceBrands(entity, request.brands(), freezeFreight);
             }
-            syncBrandSnapshot(entity, config);
+            syncBrandSnapshot(entity, config, freezeFreight);
+            headerChanged |= syncLockedFreight(entity, config, wasSpecQuantityLocked, nowSpecQuantityLocked);
             replaceItems(entity, request.items(), resolveSupplierNames(request.items()));
             if (!headerChanged) {
                 entityManager.lock(entity, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
@@ -222,7 +235,7 @@ public class QuoteSheetStore {
         QuoteSheet sheet = requireSheetForRowWrite(sheetId, expectedVersion);
         checkSpecQuantityLockedForItemAppend(sheet);
         QuoteProjectConfig config = effectiveProjectConfig(sheet.getProjectId()).orElse(null);
-        syncBrandSnapshot(sheet, config);
+        syncBrandSnapshot(sheet, config, sheet.isSpecQuantityLocked());
         validateRowForWrite(request, effectiveBrandNamesOf(sheet, config));
         int nextLineNo = sheet.getItems().stream()
                 .map(QuoteSheetItem::getLineNo)
@@ -243,7 +256,7 @@ public class QuoteSheetStore {
                                           Long expectedVersion) {
         QuoteSheet sheet = requireSheetForRowWrite(sheetId, expectedVersion);
         QuoteProjectConfig config = effectiveProjectConfig(sheet.getProjectId()).orElse(null);
-        syncBrandSnapshot(sheet, config);
+        syncBrandSnapshot(sheet, config, sheet.isSpecQuantityLocked());
         validateRowForWrite(request, effectiveBrandNamesOf(sheet, config));
         QuoteSheetItem item = requireItem(sheet, itemId);
         checkSpecQuantityLockedForItemUpdate(sheet, item, request);
@@ -258,7 +271,8 @@ public class QuoteSheetStore {
     public Long deleteItem(Long sheetId, Long itemId, Long expectedVersion) {
         QuoteSheet sheet = requireSheetForRowWrite(sheetId, expectedVersion);
         checkSpecQuantityLockedForItemAppend(sheet);
-        syncBrandSnapshot(sheet, effectiveProjectConfig(sheet.getProjectId()).orElse(null));
+        syncBrandSnapshot(sheet, effectiveProjectConfig(sheet.getProjectId()).orElse(null),
+                sheet.isSpecQuantityLocked());
         QuoteSheetItem item = requireItem(sheet, itemId);
         sheet.getItems().remove(item);
         repository.saveAndFlush(sheet);
@@ -267,6 +281,8 @@ public class QuoteSheetStore {
 
     /**
      * 调整商品行顺序: 按请求顺序重排这些行, 未列出的行保持原有相对顺序追加到末尾。
+     *
+     * <p>规格数量锁定({@code specQuantityLocked = true})期间禁止调整行序, 拒绝返回 422。</p>
      *
      * <p>用两阶段写行号: 先把全部行写成临时负数行号并 flush, 再写成最终 1..N, 避免
      * {@code uk_quote_item_line} 在换位(如 1↔2)过程中出现瞬时重复。</p>
@@ -277,6 +293,7 @@ public class QuoteSheetStore {
     public QuoteSheetResponse reorderItems(Long sheetId, List<Long> itemIds, Long expectedVersion) {
         QuoteSheet sheet = requireSheet(sheetId);
         checkVersion(sheet.getVersion(), expectedVersion);
+        checkSpecQuantityLockedForItemAppend(sheet);
         List<QuoteSheetItem> current = sortedByLineNo(sheet.getItems());
         List<QuoteSheetItem> ordered = resolveItemOrder(current, itemIds);
         if (ordered.equals(current)) {
@@ -567,7 +584,7 @@ public class QuoteSheetStore {
      *
      * @return 是否对快照产生了实际变更
      */
-    private boolean reconcileBrands(QuoteSheet entity, List<DesiredBrand> desired) {
+    private boolean reconcileBrands(QuoteSheet entity, List<DesiredBrand> desired, boolean freezeFreight) {
         Map<String, QuoteSheetBrand> existingByBrandName = new LinkedHashMap<>();
         for (QuoteSheetBrand brand : entity.getBrands()) {
             existingByBrandName.put(normalizeBrandName(brand.getBrandName()), brand);
@@ -592,11 +609,14 @@ public class QuoteSheetStore {
                 snapshot.setFreight(freight);
                 snapshot.setSortOrder(sortOrder);
                 changed = true;
-            } else if (differs(snapshot.getFreight(), freight)
-                    || !Objects.equals(snapshot.getSortOrder(), sortOrder)) {
-                snapshot.setFreight(freight);
-                snapshot.setSortOrder(sortOrder);
-                changed = true;
+            } else {
+                BigDecimal targetFreight = freezeFreight ? snapshot.getFreight() : freight;
+                if (differs(snapshot.getFreight(), targetFreight)
+                        || !Objects.equals(snapshot.getSortOrder(), sortOrder)) {
+                    snapshot.setFreight(targetFreight);
+                    snapshot.setSortOrder(sortOrder);
+                    changed = true;
+                }
             }
             reconciled.add(snapshot);
             index += 1;
@@ -620,9 +640,10 @@ public class QuoteSheetStore {
      * 写单据时把品牌快照与**项目配置**全量对齐（配置为唯一真源）。
      * 以配置为准而非并集，避免配置删除品牌后单据仍可写该品牌。
      *
+     * @param freezeFreight 为 true 时冻结已有品牌的运费快照（规格数量锁定期间不随项目运费变更而改写）
      * @return 是否对快照产生了实际变更
      */
-    private boolean syncBrandSnapshot(QuoteSheet entity, QuoteProjectConfig config) {
+    private boolean syncBrandSnapshot(QuoteSheet entity, QuoteProjectConfig config, boolean freezeFreight) {
         /*
          * 快照同样以**项目资料**为准（项目允许品牌 + 顺序）；运费只从比价配置里按品牌名取，
          * 取不到按 0。这样「项目资料加/删品牌」会同步到单据快照，而不会被配置里缺的运费行挡住。
@@ -640,7 +661,7 @@ public class QuoteSheetStore {
             for (String brandName : projectBrands) {
                 desired.add(new DesiredBrand(brandName, freightByName.get(brandName), order++));
             }
-            return reconcileBrands(entity, desired);
+            return reconcileBrands(entity, desired, freezeFreight);
         }
         if (config == null) {
             return false;
@@ -650,7 +671,66 @@ public class QuoteSheetStore {
             desired.add(new DesiredBrand(configBrand.getBrandName(),
                     configBrand.getFreight(), configBrand.getSortOrder()));
         }
-        return reconcileBrands(entity, desired);
+        return reconcileBrands(entity, desired, freezeFreight);
+    }
+
+    /**
+     * 同步规格数量锁定时的固化运费快照：
+     * <ul>
+     *   <li>{@code false -> true}：采集项目当前运费并持久化到 {@code locked_freight}；</li>
+     *   <li>{@code true -> false}：清空 {@code locked_freight = null}，恢复实时运费；</li>
+     *   <li>状态未切换：保持原值不变。</li>
+     * </ul>
+     */
+    private boolean syncLockedFreight(QuoteSheet entity,
+                                      QuoteProjectConfig config,
+                                      boolean wasSpecQuantityLocked,
+                                      boolean nowSpecQuantityLocked) {
+        if (!wasSpecQuantityLocked && nowSpecQuantityLocked) {
+            BigDecimal snapshot = resolveCurrentProjectFreight(entity, config);
+            boolean changed = differs(snapshot, entity.getLockedFreight());
+            entity.setLockedFreight(snapshot);
+            return changed;
+        }
+        if (wasSpecQuantityLocked && !nowSpecQuantityLocked) {
+            boolean changed = entity.getLockedFreight() != null;
+            entity.setLockedFreight(null);
+            return changed;
+        }
+        return false;
+    }
+
+    /**
+     * 解析项目当前的权威运费（元/吨），用于规格数量锁定时固化到 {@code locked_freight}。
+     *
+     * <p>优先取项目配置（{@code mk_quote_project_brand}）中首个匹配单据品牌/首个配置品牌的运费；
+     * 项目无配置时回落到单据自身品牌快照的首个运费。</p>
+     */
+    private static BigDecimal resolveCurrentProjectFreight(QuoteSheet entity, QuoteProjectConfig config) {
+        if (config != null && config.getBrands() != null && !config.getBrands().isEmpty()) {
+            Map<String, BigDecimal> freightByBrand = new LinkedHashMap<>();
+            for (QuoteProjectBrand brand : config.getBrands()) {
+                String name = normalizeBrandName(brand.getBrandName());
+                if (!name.isEmpty() && brand.getFreight() != null) {
+                    freightByBrand.putIfAbsent(name, brand.getFreight());
+                }
+            }
+            for (QuoteSheetBrand sheetBrand : entity.getBrands()) {
+                BigDecimal matched = freightByBrand.get(normalizeBrandName(sheetBrand.getBrandName()));
+                if (matched != null) {
+                    return matched;
+                }
+            }
+            if (!freightByBrand.isEmpty()) {
+                return freightByBrand.values().iterator().next();
+            }
+        }
+        for (QuoteSheetBrand sheetBrand : entity.getBrands()) {
+            if (sheetBrand.getFreight() != null) {
+                return sheetBrand.getFreight();
+            }
+        }
+        return BigDecimal.ZERO;
     }
 
     /**
@@ -783,7 +863,7 @@ public class QuoteSheetStore {
 
     private void apply(QuoteSheet entity, QuoteSheetRequest request) {
         applyHeader(entity, request, false);
-        replaceBrands(entity, request.brands());
+        replaceBrands(entity, request.brands(), false);
         replaceItems(entity, request.items(), resolveSupplierNames(request.items()));
     }
 
@@ -881,13 +961,14 @@ public class QuoteSheetStore {
      *
      * <p>协调逻辑与配置路径共用 {@link #reconcileBrands}，不再各自实现一套。</p>
      */
-    private void replaceBrands(QuoteSheet entity, List<QuoteSheetRequest.BrandRequest> requests) {
+    private void replaceBrands(QuoteSheet entity, List<QuoteSheetRequest.BrandRequest> requests,
+                               boolean freezeFreight) {
         List<DesiredBrand> desired = new ArrayList<>();
         for (QuoteSheetRequest.BrandRequest request : requests) {
             desired.add(new DesiredBrand(request.brandName(),
                     request.freight(), request.sortOrder()));
         }
-        reconcileBrands(entity, desired);
+        reconcileBrands(entity, desired, freezeFreight);
     }
 
     /**
@@ -1025,8 +1106,9 @@ public class QuoteSheetStore {
                 .toList();
         return new QuoteSheetResponse(entity.getId(), entity.getSheetNo(), entity.getName(), entity.getProjectId(),
                 entity.getProjectName(), entity.getOrderDate(), entity.getRefDate(), entity.getRefPeriod(),
-                entity.getLengthPremium(), entity.isLocked(), entity.isSpecQuantityLocked(), entity.getStatus(),
-                entity.getRemark(), brands, items, entity.getCreatedAt(), entity.getUpdatedAt(), entity.getVersion());
+                entity.getLengthPremium(), entity.isLocked(), entity.isSpecQuantityLocked(), entity.getLockedFreight(),
+                entity.getStatus(), entity.getRemark(), brands, items, entity.getCreatedAt(), entity.getUpdatedAt(),
+                entity.getVersion());
     }
 
     private QuoteSheetResponse.ItemResponse toItemResponse(QuoteSheetItem item) {

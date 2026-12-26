@@ -2205,4 +2205,78 @@ class QuoteSheetStoreTest {
                 .hasMessageContaining("隔断行不能携带商品信息");
         verify(repository, never()).saveAndFlush(any(QuoteSheet.class));
     }
+
+    /** 规格数量锁定时禁止调整行序（422），不写库。 */
+    @Test
+    void reorderItems_specQuantityLocked_isRejected422() {
+        QuoteSheet sheet = sheetWithSeparator(9L);
+        sheet.setVersion(5L);
+        sheet.setSpecQuantityLocked(true);
+        when(repository.findByIdAndDeletedFlagFalse(9L)).thenReturn(Optional.of(sheet));
+
+        assertThatThrownBy(() -> store().reorderItems(9L, List.of(303L, 302L, 301L), 5L))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR);
+                    assertThat(ex.getMessage()).contains("规格和数量已锁定");
+                });
+        verify(repository, never()).saveAndFlush(any(QuoteSheet.class));
+    }
+
+    /** 规格数量锁定 false->true 固化项目运费到 lockedFreight 并冻结品牌运费；锁定期间抗项目改运费；true->false 清空。 */
+    @Test
+    void update_specQuantityLocked_capturesFreezesAndClearsLockedFreight() {
+        QuoteSheet existing = sheetWithItem(9L);
+        existing.setProjectId(77L);
+        existing.setVersion(2L);
+        existing.setName("9月9日报单");
+        existing.setProjectName("云潮筝鸣府");
+        existing.setOrderDate(LocalDate.of(2026, 9, 9));
+        existing.setRefDate(LocalDate.of(2026, 9, 10));
+        existing.setRefPeriod("9:30 上午");
+        existing.setLengthPremium(new BigDecimal("30"));
+        existing.setStatus("QUOTING");
+
+        QuoteProjectConfig config = new QuoteProjectConfig();
+        config.setId(500L);
+        config.setProjectId(77L);
+        QuoteProjectBrand configBrand = new QuoteProjectBrand();
+        configBrand.setId(501L);
+        configBrand.setConfig(config);
+        configBrand.setBrandName("中天");
+        configBrand.setFreight(new BigDecimal("35.00"));
+        configBrand.setSortOrder(0);
+        config.getBrands().add(configBrand);
+
+        when(repository.findByIdAndDeletedFlagFalse(9L)).thenReturn(Optional.of(existing));
+        when(repository.saveAndFlush(any(QuoteSheet.class))).thenAnswer((invocation) -> invocation.getArgument(0));
+        when(quoteProjectConfigRepository.findByProjectIdAndDeletedFlagFalse(77L))
+                .thenReturn(Optional.of(config));
+
+        // 1) false -> true: 捕获项目当前运费 35.00 到 lockedFreight 及品牌快照
+        QuoteSheetRequest lockRequest = new QuoteSheetRequest(
+                "9月9日报单", 77L, "云潮筝鸣府", LocalDate.of(2026, 9, 9), LocalDate.of(2026, 9, 10), "9:30 上午",
+                new BigDecimal("30"), false, true, "QUOTING", null, null, null);
+        QuoteSheetResponse locked = store().update(9L, lockRequest, 2L);
+        assertThat(locked.specQuantityLocked()).isTrue();
+        assertThat(locked.lockedFreight()).isEqualByComparingTo("35.00");
+        assertThat(locked.brands().get(0).freight()).isEqualByComparingTo("35.00");
+
+        // 2) 项目运费随后改为 50.00，维持锁定态改备注时 lockedFreight 与品牌快照均保持 35.00 不被追溯改写
+        configBrand.setFreight(new BigDecimal("50.00"));
+        QuoteSheetRequest remarkWhileLocked = new QuoteSheetRequest(
+                "9月9日报单", 77L, "云潮筝鸣府", LocalDate.of(2026, 9, 9), LocalDate.of(2026, 9, 10), "9:30 上午",
+                new BigDecimal("30"), false, true, "QUOTING", "锁后备注", null, null);
+        QuoteSheetResponse stillLocked = store().update(9L, remarkWhileLocked, 2L);
+        assertThat(stillLocked.lockedFreight()).isEqualByComparingTo("35.00");
+        assertThat(stillLocked.brands().get(0).freight()).isEqualByComparingTo("35.00");
+
+        // 3) true -> false: 解锁清空 lockedFreight=null，品牌快照恢复实时运费 50.00
+        QuoteSheetRequest unlockRequest = new QuoteSheetRequest(
+                "9月9日报单", 77L, "云潮筝鸣府", LocalDate.of(2026, 9, 9), LocalDate.of(2026, 9, 10), "9:30 上午",
+                new BigDecimal("30"), false, false, "QUOTING", "锁后备注", null, null);
+        QuoteSheetResponse unlocked = store().update(9L, unlockRequest, 2L);
+        assertThat(unlocked.specQuantityLocked()).isFalse();
+        assertThat(unlocked.lockedFreight()).isNull();
+        assertThat(unlocked.brands().get(0).freight()).isEqualByComparingTo("50.00");
+    }
 }
