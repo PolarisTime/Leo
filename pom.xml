@@ -34,9 +34,9 @@
         <!-- JaVers 7.10.0 起要求 Spring Boot 4 (引用 org.springframework.boot.jpa.autoconfigure.JpaProperties);
              7.14.2 已核对兼容 Spring Boot 4.2.1 / Hibernate 7.4.x / Spring Data 4.2.x。 -->
         <javers.version>7.14.2</javers.version>
-        <aws.sdk.version>2.55.6</aws.sdk.version>
-        <tink.version>1.23.0</tink.version>
-        <openfeature.sdk.version>1.22.1</openfeature.sdk.version>
+        <aws.sdk.version>2.61.7</aws.sdk.version>
+        <tink.version>1.24.0</tink.version>
+        <openfeature.sdk.version>1.23.0</openfeature.sdk.version>
         <openfeature.unleash-provider.version>0.1.3-alpha</openfeature.unleash-provider.version>
         <maven.checkstyle.plugin.version>3.6.0</maven.checkstyle.plugin.version>
         <checkstyle.version>14.5.0</checkstyle.version>
@@ -187,7 +187,7 @@
         <dependency>
             <groupId>org.apache.poi</groupId>
             <artifactId>poi-ooxml</artifactId>
-            <version>5.5.1</version>
+            <version>6.0.1</version>
         </dependency>
 
         <!-- Swagger -->
@@ -236,22 +236,22 @@
         <dependency>
             <groupId>com.itextpdf</groupId>
             <artifactId>kernel</artifactId>
-            <version>9.7.1</version>
+            <version>9.8.2</version>
         </dependency>
         <dependency>
             <groupId>com.itextpdf</groupId>
             <artifactId>layout</artifactId>
-            <version>9.7.1</version>
+            <version>9.8.2</version>
         </dependency>
         <dependency>
             <groupId>com.itextpdf</groupId>
             <artifactId>forms</artifactId>
-            <version>9.7.1</version>
+            <version>9.8.2</version>
         </dependency>
         <dependency>
             <groupId>com.itextpdf</groupId>
             <artifactId>font-asian</artifactId>
-            <version>9.7.1</version>
+            <version>9.8.2</version>
         </dependency>
 
         <!-- Test -->
